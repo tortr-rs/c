@@ -8,6 +8,60 @@
 
 #define C_NO_START
 #define C_GLIBC_FILE
+/* errno is each thread's own: c.h reaches it through __errno_location */
+#define C_TLS_ERRNO
+int *__errno_location(void);
+#define errno (*__errno_location())
+/* malloc and stdio take a lock once a second thread exists */
+void c_rlock(volatile int *l);
+void c_runlock(volatile int *l);
+static volatile int c_heap_lock[3], c_stdio_lock[3];
+#define C_LOCK(l) c_rlock(l)
+/* glibc's inline feof and ferror read _flags: _IO_EOF_SEEN 0x10, _IO_ERR_SEEN 0x20, under the magic 0xfbad0000 */
+#define C_FSYNC(f) ((f)->g_flags = (int)(0xfbad0000u | ((f)->eof ? 0x10 : 0) | ((f)->err ? 0x20 : 0)))
+#define C_UNLOCK(l) c_runlock(l)
+/* c.h's stand-ins for threads and its regex API make way for the real ones in threads.h and regex.h */
+#define pthread_atfork c_stub_pthread_atfork
+#define pthread_attr_destroy c_stub_pthread_attr_destroy
+#define pthread_attr_init c_stub_pthread_attr_init
+#define pthread_attr_setdetachstate c_stub_pthread_attr_setdetachstate
+#define pthread_attr_setstacksize c_stub_pthread_attr_setstacksize
+#define pthread_cond_broadcast c_stub_pthread_cond_broadcast
+#define pthread_cond_destroy c_stub_pthread_cond_destroy
+#define pthread_cond_init c_stub_pthread_cond_init
+#define pthread_cond_signal c_stub_pthread_cond_signal
+#define pthread_cond_timedwait c_stub_pthread_cond_timedwait
+#define pthread_cond_wait c_stub_pthread_cond_wait
+#define pthread_create c_stub_pthread_create
+#define pthread_detach c_stub_pthread_detach
+#define pthread_equal c_stub_pthread_equal
+#define pthread_join c_stub_pthread_join
+#define pthread_key_create c_stub_pthread_key_create
+#define pthread_key_delete c_stub_pthread_key_delete
+#define pthread_kill c_stub_pthread_kill
+#define pthread_mutex_destroy c_stub_pthread_mutex_destroy
+#define pthread_mutex_init c_stub_pthread_mutex_init
+#define pthread_mutex_lock c_stub_pthread_mutex_lock
+#define pthread_mutex_trylock c_stub_pthread_mutex_trylock
+#define pthread_mutex_unlock c_stub_pthread_mutex_unlock
+#define pthread_mutexattr_destroy c_stub_pthread_mutexattr_destroy
+#define pthread_mutexattr_init c_stub_pthread_mutexattr_init
+#define pthread_mutexattr_settype c_stub_pthread_mutexattr_settype
+#define pthread_once c_stub_pthread_once
+#define pthread_rwlock_destroy c_stub_pthread_rwlock_destroy
+#define pthread_rwlock_init c_stub_pthread_rwlock_init
+#define pthread_rwlock_rdlock c_stub_pthread_rwlock_rdlock
+#define pthread_rwlock_unlock c_stub_pthread_rwlock_unlock
+#define pthread_rwlock_wrlock c_stub_pthread_rwlock_wrlock
+#define pthread_self c_stub_pthread_self
+#define pthread_setcancelstate c_stub_pthread_setcancelstate
+#define pthread_setspecific c_stub_pthread_setspecific
+#define pthread_getspecific c_stub_pthread_getspecific
+#define pthread_sigmask c_stub_pthread_sigmask
+#define regcomp c_stub_regcomp
+#define regexec c_stub_regexec
+#define regfree c_stub_regfree
+#define regerror c_stub_regerror
 #define dlopen c_stub_dlopen
 #define dlsym c_stub_dlsym
 #define dlclose c_stub_dlclose
@@ -19,6 +73,47 @@
 #undef dlerror
 #undef sigsetjmp
 #undef siglongjmp
+#undef pthread_atfork
+#undef pthread_attr_destroy
+#undef pthread_attr_init
+#undef pthread_attr_setdetachstate
+#undef pthread_attr_setstacksize
+#undef pthread_cond_broadcast
+#undef pthread_cond_destroy
+#undef pthread_cond_init
+#undef pthread_cond_signal
+#undef pthread_cond_timedwait
+#undef pthread_cond_wait
+#undef pthread_create
+#undef pthread_detach
+#undef pthread_equal
+#undef pthread_join
+#undef pthread_key_create
+#undef pthread_key_delete
+#undef pthread_kill
+#undef pthread_mutex_destroy
+#undef pthread_mutex_init
+#undef pthread_mutex_lock
+#undef pthread_mutex_trylock
+#undef pthread_mutex_unlock
+#undef pthread_mutexattr_destroy
+#undef pthread_mutexattr_init
+#undef pthread_mutexattr_settype
+#undef pthread_once
+#undef pthread_rwlock_destroy
+#undef pthread_rwlock_init
+#undef pthread_rwlock_rdlock
+#undef pthread_rwlock_unlock
+#undef pthread_rwlock_wrlock
+#undef pthread_self
+#undef pthread_setcancelstate
+#undef pthread_setspecific
+#undef pthread_getspecific
+#undef pthread_sigmask
+#undef regcomp
+#undef regexec
+#undef regfree
+#undef regerror
 
 /* ---- ELF ---- */
 
@@ -375,6 +470,9 @@ static struct obj *find_lib(const char *name, struct obj *by)
         snprintf(lp, sizeof lp, "%s", e);
         for (s = lp; s && *s; s = t) { if ((t = strchr(s, ':'))) *t++ = 0; if (try_dir(s, name, path, sizeof path)) return map_file(path); }
     }
+    /* a glibc program looks in /usr/lib-glibc first, a musl one in /usr/lib-musl: the two kinds side by side */
+    if (try_dir(musl_abi ? "/usr/lib-musl" : "/usr/lib-glibc", name, path, sizeof path)) return map_file(path);
+    if (try_dir(musl_abi ? "/lib-musl" : "/lib-glibc", name, path, sizeof path)) return map_file(path);
     for (i = 0; dirs[i]; i++) if (try_dir(dirs[i], name, path, sizeof path)) return map_file(path);
     return 0;
 }
@@ -416,9 +514,11 @@ static void tls_place(struct obj *o)
     o->tlsoff = tls_total;
 }
 
+#define TCB_SIZE 8192
+static void thr_main_init(uintptr_t tp);
 static void tls_setup(const unsigned char *rnd)
 {
-    size_t tcb = 512, size = tls_total + tls_maxalign + tcb;
+    size_t tcb = TCB_SIZE, size = tls_total + tls_maxalign + tcb;
     char *m = mmap(0, (size + 4095) & ~4095UL, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     struct obj *o;
     uintptr_t tp = ((uintptr_t)m + tls_total + tls_maxalign - 1) & ~(tls_maxalign - 1);
@@ -429,6 +529,7 @@ static void tls_setup(const unsigned char *rnd)
     for (o = objs; o; o = o->next) if (o->tlssz) memcpy((char *)tp - o->tlsoff, o->tlsimg, o->tlsfsz);
     sys2(158, 0x1002, tp);           /* arch_prctl(ARCH_SET_FS) */
     tp_addr = tp;
+    thr_main_init(tp);
 }
 
 typedef struct { unsigned long mod, off; } tls_index;
@@ -678,3 +779,5 @@ int dl_iterate_phdr(int (*cb)(struct dl_phdr_info *, size_t, void *), void *data
 unsigned long getauxval(unsigned long k) { return auxv_p ? aux(auxv_p, k) : 0; }
 
 #include "compat.h"
+#include "threads.h"
+#include "regex.h"

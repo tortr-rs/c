@@ -6,6 +6,15 @@
 #ifndef C_H
 #define C_H
 
+/* lock hooks: empty for a program built on c.h, a real lock in libc-chamesle.so where threads exist */
+#ifndef C_LOCK
+#define C_LOCK(l)
+#define C_UNLOCK(l)
+#endif
+#ifndef C_FSYNC
+#define C_FSYNC(f)
+#endif
+
 /* ---- types ---- */
 typedef __SIZE_TYPE__ size_t;
 typedef __PTRDIFF_TYPE__ ssize_t;
@@ -288,6 +297,7 @@ __asm__(".text\n.global sys6\nsys6:\n"
 #define SYS_fork 57
 #define SYS_execve 59
 #define SYS_exit 60
+#define SYS_exit_group 231
 #define SYS_wait4 61
 #define SYS_getcwd 79
 #define SYS_mkdir 83
@@ -310,10 +320,12 @@ __asm__(".text\n.global sys6\nsys6:\n"
 #endif
 
 /* errno: the libc keeps the last error here. one program, one thread: a plain variable does it */
+#ifndef C_TLS_ERRNO
 #ifdef C_DECLS_ONLY
 extern int errno;
 #else
 int errno;
+#endif
 #endif
 #define EPERM 1
 #define ENOENT 2
@@ -729,8 +741,8 @@ __attribute__((noreturn)) void _exit(int code)
 #ifdef C_DECLS_ONLY
 ;
 #else
-{ for (;;) sys1(SYS_exit, code); }
-#endif
+{ for (;;) sys1(SYS_exit_group, code); }
+#endif   /* every thread, not just this one */
 
 /* ---- more system calls [rifle] ---- */
 #ifndef __i386__
@@ -1355,10 +1367,8 @@ static void *c_mmap(size_t len)
     return (p < 0 && p > -4096) ? NULL : (void *)p;
 }
 #endif
-void *malloc(size_t n)
-#ifdef C_DECLS_ONLY
-;
-#else
+#ifndef C_DECLS_ONLY
+static void *malloc_raw_(size_t n)
 {
     size_t need = n + 16;
     if (need < n) { errno = ENOMEM; return NULL; }
@@ -1384,10 +1394,14 @@ void *malloc(size_t n)
     return p + 16; /* 16: what a long double or an SSE value wants */
 }
 #endif
-void free(void *p)
+void *malloc(size_t n)
 #ifdef C_DECLS_ONLY
 ;
 #else
+{ void *p; C_LOCK(c_heap_lock); p = malloc_raw_(n); C_UNLOCK(c_heap_lock); return p; }
+#endif
+#ifndef C_DECLS_ONLY
+static void free_raw_(void *p)
 {
     if (!p) return;
     char *h = (char *)p - 16;
@@ -1398,6 +1412,12 @@ void free(void *p)
         *(void **)p = malloc_lists[cl]; malloc_lists[cl] = h;
     } else sys2(SYS_munmap, h, sz);
 }
+#endif
+void free(void *p)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ C_LOCK(c_heap_lock); free_raw_(p); C_UNLOCK(c_heap_lock); }
 #endif
 void *calloc(size_t n, size_t m)
 #ifdef C_DECLS_ONLY
@@ -1756,10 +1776,8 @@ static int flush_one(FILE *f)
     return f->err ? EOF : 0;
 }
 #endif
-int fflush(FILE *f)
-#ifdef C_DECLS_ONLY
-;
-#else
+#ifndef C_DECLS_ONLY
+static int fflush_raw_(FILE *f)
 {
     if (!f) {
         FILE *p;
@@ -1771,6 +1789,12 @@ int fflush(FILE *f)
     if (!f->write && f->n > f->pos && f->rd && !f->wr) return 0;
     return flush_one(f);
 }
+#endif
+int fflush(FILE *f)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ int r; C_LOCK(c_stdio_lock); r = fflush_raw_(f); if (f) C_FSYNC(f); C_UNLOCK(c_stdio_lock); return r; }
 #endif
 /* going from writing to reading, or back: whatever is buffered goes first, or the file position is put right */
 #ifndef C_DECLS_ONLY
@@ -1878,10 +1902,8 @@ void setlinebuf(FILE *f)
 #endif
 /* stdout is flushed at every newline when it's a terminal, and when it's a pipe or a file only when full, like
  * everything else does. stderr always goes out at once [rifle] */
-size_t fwrite(const void *p, size_t size, size_t n, FILE *f)
-#ifdef C_DECLS_ONLY
-;
-#else
+#ifndef C_DECLS_ONLY
+static size_t fwrite_raw_(const void *p, size_t size, size_t n, FILE *f)
 {
     const char *s = p; size_t len = size * n, left = len;
     if (size && len / size != n) return 0;
@@ -1899,6 +1921,12 @@ size_t fwrite(const void *p, size_t size, size_t n, FILE *f)
     else if (f->mode == _IOLBF && len && memchr(p, '\n', len)) flush_one(f);
     return f->err ? 0 : n;
 }
+#endif
+size_t fwrite(const void *p, size_t size, size_t n, FILE *f)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ size_t r; C_LOCK(c_stdio_lock); r = fwrite_raw_(p, size, n, f); if (f) C_FSYNC(f); C_UNLOCK(c_stdio_lock); return r; }
 #endif
 int fputc(int c, FILE *f)
 #ifdef C_DECLS_ONLY
@@ -1943,26 +1971,34 @@ static int fill(FILE *f)
     return 0;
 }
 #endif
-int fgetc(FILE *f)
-#ifdef C_DECLS_ONLY
-;
-#else
+#ifndef C_DECLS_ONLY
+static int fgetc_raw_(FILE *f)
 {
     if (f->ug) { int c = f->ug - 1; f->ug = 0; return c; }
     if (f->write || f->pos == f->n) { if (fill(f) == EOF) return EOF; }
     return (unsigned char)f->buf[f->pos++];
 }
 #endif
-int ungetc(int c, FILE *f)
+int fgetc(FILE *f)
 #ifdef C_DECLS_ONLY
 ;
 #else
+{ int r; C_LOCK(c_stdio_lock); r = fgetc_raw_(f); if (f) C_FSYNC(f); C_UNLOCK(c_stdio_lock); return r; }
+#endif
+#ifndef C_DECLS_ONLY
+static int ungetc_raw_(int c, FILE *f)
 {
     if (c == EOF || f->ug) return EOF;
     if (f->write && switch_to(f, 0)) return EOF;
     f->ug = (unsigned char)c + 1; f->eof = 0;
     return (unsigned char)c;
 }
+#endif
+int ungetc(int c, FILE *f)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ int r; C_LOCK(c_stdio_lock); r = ungetc_raw_(c, f); if (f) C_FSYNC(f); C_UNLOCK(c_stdio_lock); return r; }
 #endif
 int getc(FILE *f)
 #ifdef C_DECLS_ONLY
@@ -1976,10 +2012,8 @@ int getchar(void)
 #else
 { return fgetc(stdin); }
 #endif
-size_t fread(void *p, size_t size, size_t n, FILE *f)
-#ifdef C_DECLS_ONLY
-;
-#else
+#ifndef C_DECLS_ONLY
+static size_t fread_raw_(void *p, size_t size, size_t n, FILE *f)
 {
     char *d = p; size_t len = size * n, i = 0; int c;
     if (size && len / size != n) return 0;
@@ -1992,6 +2026,12 @@ size_t fread(void *p, size_t size, size_t n, FILE *f)
     }
     return size ? i / size : 0;
 }
+#endif
+size_t fread(void *p, size_t size, size_t n, FILE *f)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ size_t r; C_LOCK(c_stdio_lock); r = fread_raw_(p, size, n, f); if (f) C_FSYNC(f); C_UNLOCK(c_stdio_lock); return r; }
 #endif
 char *fgets(char *s, int n, FILE *f)
 #ifdef C_DECLS_ONLY
@@ -2021,7 +2061,7 @@ void clearerr(FILE *f)
 #ifdef C_DECLS_ONLY
 ;
 #else
-{ f->err = f->eof = 0; }
+{ f->err = f->eof = 0; C_FSYNC(f); }
 #endif
 int fileno(FILE *f)
 #ifdef C_DECLS_ONLY
@@ -2036,7 +2076,7 @@ int fseek(FILE *f, long off, int whence)
 {
     if (f->write) { if (flush_one(f)) return -1; }
     else if (whence == SEEK_CUR) off -= (f->n - f->pos) + (f->ug ? 1 : 0);
-    f->n = f->pos = 0; f->eof = 0; f->ug = 0;
+    f->n = f->pos = 0; f->eof = 0; f->ug = 0; C_FSYNC(f);
     return lseek(f->fd, off, whence) < 0 ? -1 : 0;
 }
 #endif
@@ -2065,7 +2105,7 @@ void rewind(FILE *f)
 #ifdef C_DECLS_ONLY
 ;
 #else
-{ fseek(f, 0, SEEK_SET); f->err = 0; }
+{ fseek(f, 0, SEEK_SET); f->err = 0; C_FSYNC(f); }
 #endif
 int fgetpos(FILE *f, fpos_t *p)
 #ifdef C_DECLS_ONLY
@@ -2324,7 +2364,7 @@ int vfprintf(FILE *f, const char *fmt, va_list ap)
 #ifdef C_DECLS_ONLY
 ;
 #else
-{ struct out o = { NULL, 0, 0, f }; return format(&o, fmt, ap); }
+{ struct out o = { NULL, 0, 0, f }; int r; C_LOCK(c_stdio_lock); r = format(&o, fmt, ap); C_FSYNC(f); C_UNLOCK(c_stdio_lock); return r; }
 #endif
 int vprintf(const char *fmt, va_list ap)
 #ifdef C_DECLS_ONLY

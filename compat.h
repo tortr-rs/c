@@ -4,8 +4,6 @@
 
 /* ---- errno and the like ---- */
 
-int *__errno_location(void) { return &errno; }
-int *___errno_location(void) { return &errno; }
 int h_errno;
 int *__h_errno_location(void) { return &h_errno; }
 
@@ -834,23 +832,12 @@ int sem_wait(sem_t_ *s) { return sem_timedwait(s, 0); }
 int sem_clockwait(sem_t_ *s, int c, const struct timespec *t) { (void)c; return sem_timedwait(s, t); }
 
 /* pthread attributes and names: one thread, so they keep what they are told */
-int pthread_attr_getdetachstate(const void *a, int *s) { (void)a; *s = 0; return 0; }
-int pthread_attr_getguardsize(const void *a, size_t *s) { (void)a; *s = 4096; return 0; }
-int pthread_attr_getstack(const void *a, void **p, size_t *s) { (void)a; *p = 0; *s = 8 << 20; return 0; }
-int pthread_attr_getstacksize(const void *a, size_t *s) { (void)a; *s = 8 << 20; return 0; }
 int pthread_attr_setscope(void *a, int s) { (void)a; (void)s; return 0; }
 int pthread_getattr_np(unsigned long t, void *a) { (void)t; (void)a; return 0; }
-int pthread_condattr_init(void *a) { (void)a; return 0; }
-int pthread_condattr_destroy(void *a) { (void)a; return 0; }
-int pthread_condattr_setclock(void *a, int c) { (void)a; (void)c; return 0; }
-int pthread_rwlockattr_init(void *a) { (void)a; return 0; }
-int pthread_rwlockattr_destroy(void *a) { (void)a; return 0; }
 int pthread_rwlockattr_setkind_np(void *a, int k) { (void)a; (void)k; return 0; }
 int pthread_getcpuclockid(unsigned long t, int *c) { (void)t; *c = 2; return 0; }
 int pthread_setname_np(unsigned long t, const char *n) { (void)t; return prctl(15, (unsigned long)n, 0, 0, 0) ? errno : 0; }
 int pthread_getname_np(unsigned long t, char *n, size_t l) { char b[16]; (void)t; if (prctl(16, (unsigned long)b, 0, 0, 0)) return errno; snprintf(n, l, "%s", b); return 0; }
-int pthread_cancel(unsigned long t) { (void)t; return 38; }
-__attribute__((noreturn)) void pthread_exit(void *r) { (void)r; exit(0); }
 void __pthread_register_cancel(void *b) { (void)b; }
 void __pthread_unregister_cancel(void *b) { (void)b; }
 
