@@ -970,12 +970,19 @@ int gettimeofday(struct timeval *tv, void *tz) { (void)tz; return fail(sys2(SYS_
 /* ---- files with buffers ----
  * a FILE reads or writes through one buffer. write: n bytes wait to go out. read: [pos, n) is what is left.
  * ug is a pushed back character plus one, mode is 0 full, 1 line, 2 none buffered, 3 not asked yet */
-typedef struct FILE { int fd, write, err, eof, n, pos, line, ug, mode, rd, wr, pid, append; struct FILE *next; char buf[4096]; } FILE;
+/* built as libc-chamesle.so (C_GLIBC_FILE), a FILE starts the way glibc's does: _flags and the eight buffer pointers.
+ * they stay zero, so glibc's inline getc and putc always take the slow way, __uflow and __overflow */
+typedef struct FILE {
+#ifdef C_GLIBC_FILE
+    int g_flags; char *g_io[8];
+#endif
+    int fd, write, err, eof, n, pos, line, ug, mode, rd, wr, pid, append; struct FILE *next; char buf[4096];
+} FILE;
 typedef long fpos_t;
 #define _IOFBF 0
 #define _IOLBF 1
 #define _IONBF 2
-static FILE files_std[3] = { { 0, 0, 0, 0, 0, 0, 0, 0, 3, 1, 0 }, { 1, 1, 0, 0, 0, 0, 0, 0, 3, 0, 1 }, { 2, 1, 0, 0, 0, 0, 0, 0, 2, 0, 1 } };
+static FILE files_std[3] = { { .fd = 0, .write = 0, .mode = 3, .rd = 1 }, { .fd = 1, .write = 1, .mode = 3, .wr = 1 }, { .fd = 2, .write = 1, .mode = 2, .wr = 1 } };
 static FILE *c_files;
 /*nosplit*/
 #ifdef C_DECLS_ONLY
@@ -1090,7 +1097,7 @@ size_t fwrite(const void *p, size_t size, size_t n, FILE *f)
         f->n += c; s += c; left -= c;
         if (f->n == BUFSIZ) flush_one(f);
     }
-    if (f->mode == 3) f->mode = f == stdout ? (isatty(1) ? _IOLBF : _IOFBF) : _IOFBF;
+    if (f->mode == 3) { int e = errno; f->mode = f == stdout ? (isatty(1) ? _IOLBF : _IOFBF) : _IOFBF; errno = e; }   /* isatty says ENOTTY: not the caller's error */
     if (f->mode == _IONBF) flush_one(f);
     else if (f->mode == _IOLBF && len && memchr(p, '\n', len)) flush_one(f);
     return f->err ? 0 : n;
@@ -1660,6 +1667,7 @@ long long __moddi3(long long a, long long b)
 
 /* ---- start-up ----
  * the kernel leaves argc, argv and the environment on the stack, then jumps to _start */
+#ifndef C_NO_START
 int main(); /* no prototype: int main(void), main(argc, argv) and main(argc, argv, envp) all work */
 void c_start(long *sp)
 {
@@ -1668,7 +1676,6 @@ void c_start(long *sp)
     environ = argv + argc + 1;
     exit(main(argc, argv, environ));
 }
-#ifndef C_NO_START
 #ifdef __i386__
 __asm__(".text\n.global _start\n_start:\n xor %ebp,%ebp\n mov %esp,%eax\n and $-16,%esp\n sub $12,%esp\n push %eax\n call c_start\n hlt\n");
 #else
