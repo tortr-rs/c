@@ -547,10 +547,16 @@ __asm__(".text\n.global c_restore_rt\nc_restore_rt:\n mov $173,%eax\n int $0x80\
 #else
 __asm__(".text\n.global c_restore_rt\nc_restore_rt:\n mov $15,%rax\n syscall\n");
 #endif
+/* SA_RESTORER, and on i386 SA_SIGINFO too: only then does it build the rt frame c_restore_rt returns from */
+#ifdef __i386__
+#define C_SA_RT (0x04000000 | 4)
+#else
+#define C_SA_RT 0x04000000
+#endif
 struct c_sigaction { sighandler_t handler; unsigned long flags; void (*restorer)(void); unsigned long long mask; };
 sighandler_t signal(int n, sighandler_t f)
 {
-    struct c_sigaction new = { f, 0x04000000 | 0x10000000 /* restorer, restart */, c_restore_rt, 0 }, old;
+    struct c_sigaction new = { f, C_SA_RT | 0x10000000 /* restorer, restart */, c_restore_rt, 0 }, old;
     if (fail(sys6(SYS_rt_sigaction, n, (long)&new, (long)&old, 8, 0, 0)) < 0) return SIG_ERR;
     return old.handler;
 }

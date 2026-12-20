@@ -69,7 +69,7 @@ int sigaction(int n, const struct sigaction *act, struct sigaction *old)
 {
     struct c_sigaction k, ko;
     long r;
-    if (act) { k.handler = act->sa_handler; k.flags = (unsigned long)(unsigned)act->sa_flags | 0x04000000; k.restorer = c_restore_rt; memcpy(&k.mask, act->sa_mask.__bits, 8); }
+    if (act) { k.handler = act->sa_handler; k.flags = (unsigned long)(unsigned)act->sa_flags | C_SA_RT; k.restorer = c_restore_rt; memcpy(&k.mask, act->sa_mask.__bits, 8); }
     r = fail(sys4(SYS_rt_sigaction, n, act ? &k : NULL, old ? &ko : NULL, 8));
     if (r < 0) return -1;
     if (old) { memset(old, 0, sizeof *old); old->sa_handler = ko.handler; old->sa_flags = ko.flags & ~0x04000000UL; memcpy(old->sa_mask.__bits, &ko.mask, 8); }
