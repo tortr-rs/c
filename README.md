@@ -36,14 +36,14 @@ names each function this libc does not have (calling one stops the program, nami
 
 Tested 2026-12-22 on FreeBSD 15.2 amd64, by hand (./libc-chamesle.so PROGRAM) and as PT_INTERP of test programs:
 ls, sh, grep, sed, awk, sort, find, tar (and libarchive with gzip, xz, zstd, bzip2), md5, ps, df, du, file, vi,
-less, make, cc (clang compiles), openssl and s_client, ssh -V, jq, curl over https, perl, python3.12, lua, git
+less, make, cc (clang compiles), openssl and s_client, ssh -V, jq, curl over https, perl, lua, git
 --version, btop --version (libc++), fzf (Go with cgo), and C and C++ tests of threads, TLS, exceptions and stdio.
-Not there yet: locales past C and UTF-8, ACLs and MAC labels (none, as a file system without them), aio and mq
+Not there yet: time zones (local time is UTC, and struct tm has no tm_gmtoff or tm_zone, so python3.12's time
+module refuses to start), locales past C and UTF-8, ACLs and MAC labels (none, as a file system without them), aio and mq
 beyond what librt does itself, getcontext, the Bessel functions, i386.
 
 c.h itself stays the libc of Chamesle's own tools. What the shared build needs is behind macros that are empty
 otherwise (C_GLIBC_FILE, C_FBSD_FILE, C_TLS_ERRNO, C_LOCK, C_FSYNC, C_NO_START): mag, rifle and reach build as before.
-Chamesle's glibc and musl editions keep their real libc for other people's packages.
 
 Tested 2026-12-19: Debian's hello and Alpine's busybox in a root holding only libc-chamesle.so; GNU coreutils, sort
 with --parallel=8, sed, grep (not -o yet), gawk, jq, git, tar, xz, zstd -T4, openssl and curl over https from Arch.
