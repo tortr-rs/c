@@ -1,4 +1,51 @@
 /* ---- sockets, poll, select, name lookup [chamesle] ---- */
+#ifdef __FreeBSD__
+#define AF_UNSPEC 0
+#define AF_UNIX 1
+#define AF_LOCAL 1
+#define AF_INET 2
+#define AF_INET6 28
+#define PF_UNSPEC 0
+#define PF_UNIX 1
+#define PF_INET 2
+#define PF_INET6 28
+#define SOCK_STREAM 1
+#define SOCK_DGRAM 2
+#define SOCK_RAW 3
+#define SOCK_NONBLOCK 04000000000
+#define SOCK_CLOEXEC 02000000000
+#define SOL_SOCKET 65535
+#define SO_DEBUG 1
+#define SO_REUSEADDR 4
+#define SO_TYPE 4104
+#define SO_ERROR 4103
+#define SO_BROADCAST 32
+#define SO_SNDBUF 4097
+#define SO_RCVBUF 4098
+#define SO_KEEPALIVE 8
+#define SO_LINGER 128
+#define SO_REUSEPORT 512
+#define SO_RCVTIMEO 4102
+#define SO_SNDTIMEO 4101
+#define SOMAXCONN 128
+#define MSG_PEEK 2
+#define MSG_DONTWAIT 0x80
+#define MSG_NOSIGNAL 0x20000
+#define MSG_WAITALL 0x40
+#define SHUT_RD 0
+#define SHUT_WR 1
+#define SHUT_RDWR 2
+#define IPPROTO_IP 0
+#define IPPROTO_TCP 6
+#define IPPROTO_UDP 17
+#define IPPROTO_IPV6 41
+#define TCP_NODELAY 1
+#define IPV6_V6ONLY 27
+#define INADDR_ANY ((in_addr_t)0)
+#define INADDR_LOOPBACK ((in_addr_t)0x7f000001)
+#define INET_ADDRSTRLEN 16
+#define INET6_ADDRSTRLEN 46
+#else
 #define AF_UNSPEC 0
 #define AF_UNIX 1
 #define AF_LOCAL 1
@@ -44,19 +91,31 @@
 #define INADDR_LOOPBACK ((in_addr_t)0x7f000001)
 #define INET_ADDRSTRLEN 16
 #define INET6_ADDRSTRLEN 46
+#endif
 typedef unsigned socklen_t;
-typedef unsigned short sa_family_t;
 typedef unsigned short in_port_t;
 typedef unsigned in_addr_t;
-struct sockaddr { sa_family_t sa_family; char sa_data[14]; };
-struct sockaddr_storage { sa_family_t ss_family; char pad[126]; unsigned long align; };
 struct in_addr { in_addr_t s_addr; };
 struct in6_addr { unsigned char s6_addr[16]; };
+#ifdef __FreeBSD__
+/* sa_len comes from addrlen */
+typedef unsigned char sa_family_t;
+struct sockaddr { unsigned char sa_len; sa_family_t sa_family; char sa_data[14]; };
+struct sockaddr_storage { unsigned char ss_len; sa_family_t ss_family; char pad[6]; long long align; char pad2[112]; };
+struct sockaddr_in { unsigned char sin_len; sa_family_t sin_family; in_port_t sin_port; struct in_addr sin_addr; unsigned char sin_zero[8]; };
+struct sockaddr_in6 { unsigned char sin6_len; sa_family_t sin6_family; in_port_t sin6_port; unsigned sin6_flowinfo; struct in6_addr sin6_addr; unsigned sin6_scope_id; };
+struct sockaddr_un { unsigned char sun_len; sa_family_t sun_family; char sun_path[104]; };
+struct msghdr { void *msg_name; socklen_t msg_namelen; struct iovec *msg_iov; int msg_iovlen; void *msg_control; socklen_t msg_controllen; int msg_flags; };
+#else
+typedef unsigned short sa_family_t;
+struct sockaddr { sa_family_t sa_family; char sa_data[14]; };
+struct sockaddr_storage { sa_family_t ss_family; char pad[126]; unsigned long align; };
 struct sockaddr_in { sa_family_t sin_family; in_port_t sin_port; struct in_addr sin_addr; unsigned char sin_zero[8]; };
 struct sockaddr_in6 { sa_family_t sin6_family; in_port_t sin6_port; unsigned sin6_flowinfo; struct in6_addr sin6_addr; unsigned sin6_scope_id; };
 struct sockaddr_un { sa_family_t sun_family; char sun_path[108]; };
-struct linger { int l_onoff, l_linger; };
 struct msghdr { void *msg_name; socklen_t msg_namelen; struct iovec *msg_iov; size_t msg_iovlen; void *msg_control; size_t msg_controllen; int msg_flags; };
+#endif
+struct linger { int l_onoff, l_linger; };
 static const struct in6_addr in6addr_any = { { 0 } };
 static const struct in6_addr in6addr_loopback = { { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 } };
 #define IN6ADDR_ANY_INIT { { 0 } }
@@ -124,10 +183,55 @@ int pselect(int n, fd_set *r, fd_set *w, fd_set *e, const struct timespec *t, co
 #define EPOLL_CTL_MOD 3
 #define EPOLL_CLOEXEC 02000000
 struct epoll_event { unsigned events; union { void *ptr; int fd; unsigned u32; unsigned long u64; } data; } __attribute__((packed));
+#ifdef __FreeBSD__
+/* epoll on kqueue, data in udata */
+struct kevent { unsigned long ident; short filter; unsigned short flags; unsigned int fflags; long long data; void *udata; unsigned long long ext[4]; };
+#define C_EVFILT_READ (-1)
+#define C_EVFILT_WRITE (-2)
+static int c_kev(int kq, int fd, int filter, int flags, void *udata)
+{
+    struct kevent k = { (unsigned long)fd, (short)filter, (unsigned short)flags, 0, 0, udata, { 0 } };
+    return fail(sys6(SYS_kevent, kq, (long)&k, 1, 0, 0, 0));
+}
+int epoll_create1(int fl) { int kq = fail(sys0(SYS_kqueue)); if (kq >= 0 && (fl & EPOLL_CLOEXEC)) sys3(SYS_fcntl, kq, 2, 1); return kq; }
+int epoll_create(int n) { (void)n; return epoll_create1(0); }
+int epoll_ctl(int ep, int op, int fd, struct epoll_event *ev)
+{
+    void *u = ev ? ev->data.ptr : 0;
+    int in = ev && (ev->events & EPOLLIN), out = ev && (ev->events & EPOLLOUT);
+
+    if (op == EPOLL_CTL_DEL || op == EPOLL_CTL_MOD) {
+        c_kev(ep, fd, C_EVFILT_READ, 2 /* EV_DELETE */, 0);
+        c_kev(ep, fd, C_EVFILT_WRITE, 2, 0);
+        errno = 0;
+        if (op == EPOLL_CTL_DEL) return 0;
+    }
+    if (in && c_kev(ep, fd, C_EVFILT_READ, 1 /* EV_ADD */, u) < 0) return -1;
+    if (out && c_kev(ep, fd, C_EVFILT_WRITE, 1, u) < 0) return -1;
+    return 0;
+}
+int epoll_wait(int ep, struct epoll_event *ev, int max, int ms)
+{
+    struct kevent k[64];
+    long ts[2] = { ms / 1000, ms % 1000 * 1000000L };
+    int i, n;
+
+    if (max > 64) max = 64;
+    n = fail(sys6(SYS_kevent, ep, 0, 0, (long)k, max, ms < 0 ? 0 : (long)ts));
+    for (i = 0; i < n; i++) {
+        ev[i].events = k[i].filter == C_EVFILT_READ ? EPOLLIN : EPOLLOUT;
+        if (k[i].flags & 0x8000) ev[i].events |= EPOLLHUP;     /* EV_EOF */
+        if (k[i].flags & 0x4000) ev[i].events |= EPOLLERR;     /* EV_ERROR */
+        ev[i].data.ptr = k[i].udata;
+    }
+    return n;
+}
+#else
 int epoll_create1(int fl) { return fail(sys1(291, fl)); }
 int epoll_create(int n) { (void)n; return epoll_create1(0); }
 int epoll_ctl(int ep, int op, int fd, struct epoll_event *ev) { return fail(sys4(233, ep, op, fd, ev)); }
 int epoll_wait(int ep, struct epoll_event *ev, int max, int ms) { return fail(sys6(232, ep, (long)ev, max, ms, 0, 0)); }
+#endif /* __FreeBSD__ */
 
 int inet_aton(const char *s, struct in_addr *a)
 {
@@ -200,6 +304,33 @@ const char *inet_ntop(int af, const void *s, char *d, socklen_t n)
 /* names: /etc/hosts, then a plain UDP query to the first nameserver in /etc/resolv.conf */
 struct hostent { char *h_name, **h_aliases; int h_addrtype, h_length; char **h_addr_list; };
 #define h_addr h_addr_list[0]
+#ifdef __FreeBSD__
+struct addrinfo { int ai_flags, ai_family, ai_socktype, ai_protocol; socklen_t ai_addrlen; char *ai_canonname; struct sockaddr *ai_addr; struct addrinfo *ai_next; };
+struct servent { char *s_name, **s_aliases; int s_port; char *s_proto; };
+#define AI_PASSIVE 1
+#define AI_CANONNAME 2
+#define AI_NUMERICHOST 4
+#define AI_NUMERICSERV 8
+#define AI_ADDRCONFIG 0x400
+#define AI_V4MAPPED 0x800
+#define AI_ALL 0x100
+#define NI_NOFQDN 1
+#define NI_NUMERICHOST 2
+#define NI_NAMEREQD 4
+#define NI_NUMERICSERV 8
+#define NI_DGRAM 16
+#define NI_MAXHOST 1025
+#define NI_MAXSERV 32
+#define EAI_AGAIN 2
+#define EAI_BADFLAGS 3
+#define EAI_FAIL 4
+#define EAI_FAMILY 5
+#define EAI_MEMORY 6
+#define EAI_NONAME 8
+#define EAI_SERVICE 9
+#define EAI_SOCKTYPE 10
+#define EAI_SYSTEM 11
+#else
 struct addrinfo { int ai_flags, ai_family, ai_socktype, ai_protocol; socklen_t ai_addrlen; struct sockaddr *ai_addr; char *ai_canonname; struct addrinfo *ai_next; };
 struct servent { char *s_name, **s_aliases; int s_port; char *s_proto; };
 #define AI_PASSIVE 1
@@ -224,6 +355,7 @@ struct servent { char *s_name, **s_aliases; int s_port; char *s_proto; };
 #define EAI_SERVICE (-8)
 #define EAI_MEMORY (-10)
 #define EAI_SYSTEM (-11)
+#endif
 #define HOST_NOT_FOUND 1
 int h_errno;
 static int c_hosts(const char *name, int fam, unsigned char *out, int *outfam)

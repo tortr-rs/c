@@ -193,17 +193,17 @@ int at_quick_exit(void (*f)(void)) { return atexit(f); }
 __attribute__((noreturn)) void quick_exit(int code) { exit(code); }
 
 /* memory */
+/* over 16-aligned: a header block, size 1 and the real start */
 int posix_memalign(void **out, size_t align, size_t size)
 {
-    char *p;
+    char *p, *a;
     if (align < sizeof(void *) || (align & (align - 1))) return EINVAL;
-    p = malloc(size + align + sizeof(void *));
-    if (!p) return ENOMEM;
-    {
-        char *a = (char *)(((unsigned long)p + sizeof(void *) + align - 1) & ~(align - 1));
-        ((void **)a)[-1] = p;
-        *out = a;
-    }
+    if (align <= 16) return (*out = malloc(size)) ? 0 : ENOMEM;
+    if (size + align + 16 < size || !(p = malloc(size + align + 16))) return ENOMEM;
+    a = (char *)(((unsigned long)p + 16 + align - 1) & ~(unsigned long)(align - 1));
+    *(size_t *)(a - 16) = 1;
+    *(char **)(a - 8) = p;
+    *out = a;
     return 0;
 }
 void *aligned_alloc(size_t align, size_t size) { void *p; return posix_memalign(&p, align, size) ? NULL : p; }
@@ -326,6 +326,17 @@ ssize_t getdelim(char **lp, size_t *cap, int delim, FILE *f)
 int fputs_unlocked(const char *s, FILE *f) { return fputs(s, f); }
 
 /* time */
+#ifdef __FreeBSD__
+#define CLOCK_REALTIME 0
+#define CLOCK_MONOTONIC 4
+#define CLOCK_PROCESS_CPUTIME_ID 15
+#define CLOCK_THREAD_CPUTIME_ID 14
+#define CLOCK_MONOTONIC_RAW 4
+#define CLOCK_REALTIME_COARSE 10
+#define CLOCK_MONOTONIC_COARSE 12
+#define CLOCK_BOOTTIME 4
+#define TIMER_ABSTIME 1
+#else
 #define CLOCK_REALTIME 0
 #define CLOCK_MONOTONIC 1
 #define CLOCK_PROCESS_CPUTIME_ID 2
@@ -335,6 +346,7 @@ int fputs_unlocked(const char *s, FILE *f) { return fputs(s, f); }
 #define CLOCK_MONOTONIC_COARSE 6
 #define CLOCK_BOOTTIME 7
 #define TIMER_ABSTIME 1
+#endif
 long timezone;
 int daylight;
 char *tzname[2] = { "UTC", "UTC" };
@@ -351,8 +363,16 @@ char *asctime_r(const struct tm *t, char *buf)
 char *asctime(const struct tm *t) { static char buf[32]; return asctime_r(t, buf); }
 char *ctime_r(const time_t *t, char *buf) { return asctime_r(localtime(t), buf); }
 char *ctime(const time_t *t) { static char buf[32]; return ctime_r(t, buf); }
+#ifdef __FreeBSD__
+int clock_settime(int clk, const struct timespec *t) { return fail(sys2(SYS_clock_settime, clk, t)); }
+#else
 int clock_settime(int clk, const struct timespec *t) { return fail(sys2(227, clk, t)); }
+#endif
+#ifdef __FreeBSD__
+int settimeofday(const struct timeval *tv, const void *tz) { return fail(sys2(SYS_settimeofday, tv, tz)); }
+#else
 int settimeofday(const struct timeval *tv, const void *tz) { return fail(sys2(164, tv, tz)); }
+#endif
 int timespec_get(struct timespec *t, int base) { if (base != 1) return 0; return clock_gettime(CLOCK_REALTIME, t) < 0 ? 0 : base; }
 struct itimerval { struct timeval it_interval, it_value; };
 #define ITIMER_REAL 0

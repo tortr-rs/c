@@ -14,6 +14,23 @@ struct gre { regex_t *rx; size_t allocated, used; unsigned long syntax; char *fa
 #define GRE_NOTEOL 0x40
 #define GRE_NEWLINE 0x80
 
+#ifdef __FreeBSD__
+/* freebsd regex_t; ours hangs off re_g */
+struct fre { int magic; size_t re_nsub; const char *endp; regex_t *rx; };
+int regcomp(void *re, const char *p, int fl)
+{
+    struct fre *f = re;
+    regex_t *r = malloc(sizeof *r);
+    int e;
+    if (!r) return 12;              /* REG_ESPACE */
+    if ((e = c_stub_regcomp(r, p, fl))) { free(r); return e; }
+    f->magic = 62053; f->re_nsub = r->re_nsub; f->endp = 0; f->rx = r;
+    return 0;
+}
+int regexec(const void *re, const char *s, size_t n, void *pm, int ef) { return c_stub_regexec(((const struct fre *)re)->rx, s, n, pm, ef); }
+void regfree(void *re) { struct fre *f = re; if (f->rx) { c_stub_regfree(f->rx); free(f->rx); f->rx = 0; } }
+size_t regerror(int e, const void *re, char *b, size_t n) { (void)re; return c_stub_regerror(e, 0, b, n); }
+#else
 int regcomp(void *re, const char *p, int fl)
 {
     regex_t *r;
@@ -51,6 +68,7 @@ void regfree(void *re)
 }
 
 size_t regerror(int e, const void *re, char *b, size_t n) { (void)re; return c_stub_regerror(e, 0, b, n); }
+#endif
 
 /* ---- GNU's interface ---- */
 

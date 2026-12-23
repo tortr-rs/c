@@ -7,7 +7,11 @@
  *   x86_64 only for now: the ELF types are the 64-bit ones. */
 
 #define C_NO_START
+#ifdef __FreeBSD__
+#define C_FBSD_FILE
+#else
 #define C_GLIBC_FILE
+#endif
 /* errno is each thread's own: c.h reaches it through __errno_location */
 #define C_TLS_ERRNO
 int *__errno_location(void);
@@ -17,8 +21,13 @@ void c_rlock(volatile int *l);
 void c_runlock(volatile int *l);
 static volatile int c_heap_lock[3], c_stdio_lock[3];
 #define C_LOCK(l) c_rlock(l)
+#ifdef __FreeBSD__
+/* inline feof_unlocked and co read _flags and _file */
+#define C_FSYNC(f) ((f)->b_flags = (short)(0x10 | ((f)->eof ? 0x20 : 0) | ((f)->err ? 0x40 : 0)), (f)->b_file = (short)(f)->fd)
+#else
 /* glibc's inline feof and ferror read _flags: _IO_EOF_SEEN 0x10, _IO_ERR_SEEN 0x20, under the magic 0xfbad0000 */
 #define C_FSYNC(f) ((f)->g_flags = (int)(0xfbad0000u | ((f)->eof ? 0x10 : 0) | ((f)->err ? 0x20 : 0)))
+#endif
 #define C_UNLOCK(l) c_runlock(l)
 /* c.h's stand-ins for threads and its regex API make way for the real ones in threads.h and regex.h */
 #define pthread_atfork c_stub_pthread_atfork
@@ -66,11 +75,25 @@ static volatile int c_heap_lock[3], c_stdio_lock[3];
 #define dlsym c_stub_dlsym
 #define dlclose c_stub_dlclose
 #define dlerror c_stub_dlerror
+#ifdef __FreeBSD__
+/* freebsd's _SC_/_PC_ numbers are in fbsd.h */
+#define sysconf c_stub_sysconf
+#define pathconf c_stub_pathconf
+#define fpathconf c_stub_fpathconf
+#endif
 #include "c.h"
 #undef dlopen
 #undef dlsym
 #undef dlclose
 #undef dlerror
+#undef sysconf
+#undef pathconf
+#undef fpathconf
+#ifdef __FreeBSD__
+long sysconf(int name);
+long pathconf(const char *p, int name);
+long fpathconf(int fd, int name);
+#endif
 #undef sigsetjmp
 #undef siglongjmp
 #undef pthread_atfork
@@ -130,9 +153,17 @@ enum { DT_NULL = 0, DT_NEEDED = 1, DT_PLTRELSZ = 2, DT_HASH = 4, DT_STRTAB = 5, 
 #define DT_GNU_HASH 0x6ffffef5
 #define DT_RELRSZ 35
 #define DT_RELR 36
+#define DT_VERSYM 0x6ffffff0
+#define DT_VERNEED 0x6ffffffe
+#define DT_VERNEEDNUM 0x6fffffff
 enum { R_NONE = 0, R_64 = 1, R_COPY = 5, R_GLOB_DAT = 6, R_JUMP_SLOT = 7, R_RELATIVE = 8, R_DTPMOD64 = 16, R_DTPOFF64 = 17,
        R_TPOFF64 = 18, R_IRELATIVE = 37 };
-enum { AT_NULL = 0, AT_PHDR = 3, AT_PHNUM = 5, AT_PAGESZ = 6, AT_BASE = 7, AT_ENTRY = 9, AT_RANDOM = 25, AT_EXECFN = 31 };
+enum { AT_NULL = 0, AT_PHDR = 3, AT_PHNUM = 5, AT_PAGESZ = 6, AT_BASE = 7, AT_ENTRY = 9 };
+#ifdef __FreeBSD__
+enum { AT_EXECPATH = 15, AT_CANARY = 16, AT_CANARYLEN = 17, AT_OSRELDATE = 18, AT_NCPUS = 19, AT_PAGESIZES = 20, AT_PAGESIZESLEN = 21, AT_HWCAP = 25, AT_HWCAP2 = 26 };
+#else
+enum { AT_RANDOM = 25, AT_EXECFN = 31 };
+#endif
 #define STB_WEAK 2
 #define STT_TLS 6
 #define ELF_ST_BIND(i) ((i) >> 4)
@@ -158,6 +189,9 @@ struct obj {
     void *tlsimg;
     size_t tlsfsz, tlssz, tlsalign, tlsoff;
     char *runpath;
+    uint16_t *versym;
+    char *verneed;
+    size_t nverneed;
     struct obj *next;
 };
 
@@ -169,8 +203,13 @@ static size_t tls_total, tls_maxalign = 16;
 static int tls_count;
 static struct obj *tls_mods[64];
 static char dl_err[256];
+#ifdef __FreeBSD__
+static const char *const libc_names[] = { "libc.so.7", "libsys.so.7", "libthr.so.3", "libm.so.5", "ld-elf.so.1", "libpthread.so", "libthr.so", "libm.so", "libsys.so",
+    "libc-chamesle.so", 0 };
+#else
 static const char *const libc_names[] = { "libc.so.6", "libm.so.6", "libpthread.so.0", "libdl.so.2", "librt.so.1", "libresolv.so.2",
     "libutil.so.1", "libcrypt.so.1", "ld-linux-x86-64.so.2", "libc.musl-x86_64.so.1", "ld-musl-x86_64.so.1", "libc-chamesle.so", 0 };
+#endif
 
 static void say_(const char *a, const char *b, const char *c)
 {
@@ -205,6 +244,9 @@ static void obj_dyn(struct obj *o)
         case DT_FINI_ARRAYSZ: o->nfini = v / 8; break;
         case DT_PREINIT_ARRAY: o->preinit = a; break;
         case DT_PREINIT_ARRAYSZ: o->npreinit = v / 8; break;
+        case DT_VERSYM: o->versym = (uint16_t *)a; break;
+        case DT_VERNEED: o->verneed = (char *)a; break;
+        case DT_VERNEEDNUM: o->nverneed = v; break;
         }
     }
     for (d = o->dyn; d->d_tag != DT_NULL; d++)
@@ -282,11 +324,84 @@ static Sym *lookup(const char *name, struct obj *skip, struct obj **def)
 }
 
 /* a function no library had: it says so when it is called, the program runs until then */
+static int dl_debug;
 static const char *missing_name[256];
 static int nmissing;
-static void missing_called(void) { die_("a function this libc does not have was called; it was named at start-up", 0); }
+static unsigned char *missing_stubs;
+static void missing_called(int i) { die_("called a function this libc does not have: ", i >= 0 && i < nmissing ? missing_name[i] : "?"); }
+/* a stub per symbol, so a missing one gets named */
+static uintptr_t missing_stub(const char *name)
+{
+    unsigned char *s;
+    uintptr_t f = (uintptr_t)missing_called;
+    if (nmissing >= 256) return f;
+    if (!missing_stubs && (missing_stubs = mmap(0, 256 * 32, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0)) == MAP_FAILED) { missing_stubs = 0; return f; }
+    if (!missing_stubs) return f;
+    s = missing_stubs + nmissing * 32;
+    s[0] = 0xbf; memcpy(s + 1, &nmissing, 4);
+    s[5] = 0x48; s[6] = 0xb8; memcpy(s + 7, &f, 8);
+    s[15] = 0xff; s[16] = 0xe0;
+    missing_name[nmissing++] = name;
+    return (uintptr_t)s;
+}
 
 /* ---- relocating ---- */
+
+/* stat@FBSD_1.5 */
+static const char *sym_version(struct obj *o, uint32_t si)
+{
+    char *vn = o->verneed;
+    size_t i;
+    unsigned want;
+    if (!o->versym || !vn || (want = o->versym[si] & 0x7fff) < 2) return 0;
+    for (i = 0; i < o->nverneed; i++) {
+        uint16_t cnt = *(uint16_t *)(vn + 2);
+        uint32_t aux = *(uint32_t *)(vn + 8), next = *(uint32_t *)(vn + 12);
+        char *a = vn + aux;
+        while (cnt--) {
+            if (*(uint16_t *)(a + 6) == want) return o->str + *(uint32_t *)(a + 8);
+            if (!*(uint32_t *)(a + 12)) break;
+            a += *(uint32_t *)(a + 12);
+        }
+        if (!next) break;
+        vn += next;
+    }
+    return 0;
+}
+#ifdef __FreeBSD__
+/* newest abi only: refs to old versions stay missing */
+static const char *const abi_new[] = { "alphasort", "FBSD_1.5", "basename", "FBSD_1.5", "dirname", "FBSD_1.5", "fhstat", "FBSD_1.5",
+    "fhstatfs", "FBSD_1.5", "fstat", "FBSD_1.5", "fstatat", "FBSD_1.5", "fstatfs", "FBSD_1.5", "fts_children", "FBSD_1.5",
+    "fts_close", "FBSD_1.5", "fts_get_clientptr", "FBSD_1.5", "fts_get_stream", "FBSD_1.5", "fts_open", "FBSD_1.5", "fts_read", "FBSD_1.5",
+    "fts_set", "FBSD_1.5", "fts_set_clientptr", "FBSD_1.5", "ftw", "FBSD_1.5", "getdents", "FBSD_1.5", "getdirentries", "FBSD_1.5",
+    "getfsstat", "FBSD_1.5", "getmntinfo", "FBSD_1.5", "glob", "FBSD_1.5", "globfree", "FBSD_1.5", "kevent", "FBSD_1.5", "lstat", "FBSD_1.5",
+    "mknod", "FBSD_1.5", "mknodat", "FBSD_1.5", "nftw", "FBSD_1.5", "qsort_r", "FBSD_1.7", "readdir", "FBSD_1.5", "readdir_r", "FBSD_1.5",
+    "scandir", "FBSD_1.5", "stat", "FBSD_1.5", "statfs", "FBSD_1.5", "sem_destroy", "FBSD_1.2", "sem_getvalue", "FBSD_1.2", "sem_init", "FBSD_1.2",
+    "sem_post", "FBSD_1.2", "sem_timedwait", "FBSD_1.2", "sem_trywait", "FBSD_1.2", "sem_wait", "FBSD_1.2", 0 };
+static int abi_old(const char *name, const char *ver)
+{
+    int i;
+    if (!ver) return 0;
+    for (i = 0; abi_new[i]; i += 2) if (!strcmp(name, abi_new[i])) return strcmp(ver, abi_new[i + 1]) != 0;
+    return 0;
+}
+#else
+#define abi_old(n, v) 0
+#endif
+
+#ifdef __FreeBSD__
+/* resolvers get cpu_feature{,2}, cpu_stdext_feature{,2} */
+static uintptr_t ifunc(uintptr_t f)
+{
+    unsigned a, b, c, d, b7 = 0, c7 = 0, max;
+    __asm__ volatile("cpuid" : "=a"(max), "=b"(b), "=c"(c), "=d"(d) : "a"(0), "c"(0));
+    __asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(1), "c"(0));
+    if (max >= 7) { unsigned a7, d7; __asm__ volatile("cpuid" : "=a"(a7), "=b"(b7), "=c"(c7), "=d"(d7) : "a"(7), "c"(0)); }
+    return ((uintptr_t (*)(unsigned, unsigned, unsigned, unsigned))f)(d, c, b7, c7);
+}
+#else
+static uintptr_t ifunc(uintptr_t f) { return ((uintptr_t (*)(void))f)(); }
+#endif
 
 static void reloc_list(struct obj *o, Rela *r, size_t sz, int pass)
 {
@@ -300,17 +415,21 @@ static void reloc_list(struct obj *o, Rela *r, size_t sz, int pass)
         uintptr_t v = 0;
         if (type == R_NONE) continue;
         if (type == R_RELATIVE) { if (pass == 0) *at = o->base + r[i].r_addend; continue; }
-        if (type == R_IRELATIVE) { if (pass == 0) *at = ((uintptr_t (*)(void))(o->base + r[i].r_addend))(); continue; }
-        if (pass == 0) continue;
+        if (type == R_IRELATIVE) { if (pass == 3) *at = ifunc(o->base + r[i].r_addend); continue; }   /* last, resolvers read the got */
+        if (pass != (type == R_COPY ? 2 : 1)) continue;     /* after what they copy */
         if (s) {
             if (type == R_COPY) d = lookup(name, o, &def);
             else if (ELF_ST_BIND(s->st_info) == 0 && s->st_shndx) d = s;        /* a local symbol: this object's own */
             else d = lookup(name, 0, &def);
+            if (d && def->self && abi_old(name, sym_version(o, si))) {
+                char *nv = malloc(strlen(name) + strlen(sym_version(o, si)) + 2);
+                if (nv) { sprintf(nv, "%s@%s", name, sym_version(o, si)); name = nv; }
+                d = 0;
+            }
             if (!d) {
                 if (ELF_ST_BIND(s->st_info) == STB_WEAK) { if (type != R_COPY && type != R_TPOFF64) *at = 0; continue; }
-                if (nmissing < 256) missing_name[nmissing++] = name;
-                say_("missing: ", name, "");
-                *at = (uintptr_t)missing_called;
+                if (dl_debug) say_("missing: ", name, o->self ? " (in libc-chamesle.so)" : o->main ? "" : strrchr(o->name, '/') ? strrchr(o->name, '/') : o->name);
+                *at = missing_stub(name);
                 continue;
             }
             v = ELF_ST_TYPE(d->st_info) == STT_TLS ? d->st_value : def->base + d->st_value;
@@ -406,9 +525,14 @@ static struct obj *map_file(const char *path)
     }
     lo &= ~4095UL;
     hi = (hi + 4095) & ~4095UL;
-    base = (uintptr_t)mmap(0, hi - lo, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (base == (uintptr_t)MAP_FAILED) { close(fd); return 0; }
-    base -= lo;
+    if (eh->e_type == 2) {            /* ET_EXEC */
+        if (mmap((void *)lo, hi - lo, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == MAP_FAILED) { close(fd); return 0; }
+        base = 0;
+    } else {
+        base = (uintptr_t)mmap(0, hi - lo, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (base == (uintptr_t)MAP_FAILED) { close(fd); return 0; }
+        base -= lo;
+    }
     for (i = 0; i < eh->e_phnum; i++) {
         Phdr *p = &ph[i];
         uintptr_t start, fend, mend;
@@ -447,7 +571,11 @@ static int try_dir(const char *dir, const char *name, char *out, size_t n)
 
 static struct obj *find_lib(const char *name, struct obj *by)
 {
+#ifdef __FreeBSD__
+    static const char *const dirs[] = { "/lib", "/usr/lib", "/usr/local/lib", 0 };     /* no hints file */
+#else
     static const char *const dirs[] = { "/lib", "/usr/lib", "/lib64", "/usr/lib64", "/usr/local/lib", "/lib/x86_64-linux-gnu", "/usr/lib/x86_64-linux-gnu", 0 };
+#endif
     char path[4096];
     const char *e = getenv("LD_LIBRARY_PATH");
     struct obj *o;
@@ -470,9 +598,11 @@ static struct obj *find_lib(const char *name, struct obj *by)
         snprintf(lp, sizeof lp, "%s", e);
         for (s = lp; s && *s; s = t) { if ((t = strchr(s, ':'))) *t++ = 0; if (try_dir(s, name, path, sizeof path)) return map_file(path); }
     }
+#ifndef __FreeBSD__
     /* a glibc program looks in /usr/lib-glibc first, a musl one in /usr/lib-musl: the two kinds side by side */
     if (try_dir(musl_abi ? "/usr/lib-musl" : "/usr/lib-glibc", name, path, sizeof path)) return map_file(path);
     if (try_dir(musl_abi ? "/lib-musl" : "/lib-glibc", name, path, sizeof path)) return map_file(path);
+#endif
     for (i = 0; dirs[i]; i++) if (try_dir(dirs[i], name, path, sizeof path)) return map_file(path);
     return 0;
 }
@@ -516,6 +646,13 @@ static void tls_place(struct obj *o)
 
 #define TCB_SIZE 8192
 static void thr_main_init(uintptr_t tp);
+#ifdef __FreeBSD__
+static void set_fs(uintptr_t tp) { sys2(165, 129, &tp); }       /* sysarch(AMD64_SET_FSBASE) */
+static void stack_guard(const unsigned char *c, size_t n);
+static void rune_fill(void);
+#else
+static void set_fs(uintptr_t tp) { sys2(158, 0x1002, tp); }     /* arch_prctl(ARCH_SET_FS) */
+#endif
 static void tls_setup(const unsigned char *rnd)
 {
     size_t tcb = TCB_SIZE, size = tls_total + tls_maxalign + tcb;
@@ -527,7 +664,7 @@ static void tls_setup(const unsigned char *rnd)
     t[2] = tp;                       /* glibc's self */
     if (rnd) { memcpy(&t[5], rnd, 8); t[5] &= ~(uintptr_t)0xff; memcpy(&t[6], rnd + 8, 8); }   /* stack guard at fs:0x28 */
     for (o = objs; o; o = o->next) if (o->tlssz) memcpy((char *)tp - o->tlsoff, o->tlsimg, o->tlsfsz);
-    sys2(158, 0x1002, tp);           /* arch_prctl(ARCH_SET_FS) */
+    set_fs(tp);
     tp_addr = tp;
     thr_main_init(tp);
 }
@@ -542,6 +679,7 @@ void *__tls_get_addr(tls_index *ti)
 /* ---- constructors and destructors ---- */
 
 static int run_argc;
+extern char *__progname;
 static char **run_argv;
 
 static void obj_init(struct obj *o)
@@ -573,10 +711,17 @@ static void fini_all(void)
 
 /* ---- start ---- */
 
+#ifdef __FreeBSD__
+/* rdi = &argc for _start, rsi = rtld cleanup */
+__asm__(".text\n.global _dl_start\n.type _dl_start,@function\n_dl_start:\n"
+        " xor %rbp,%rbp\n mov %rsp,%r12\n and $-16,%rsp\n call _dl_start_c\n"
+        " mov %r12,%rsp\n mov %rax,%rdi\n lea fini_all(%rip),%rsi\n jmp *%rdx\n");
+#else
 __asm__(".text\n.global _dl_start\n.type _dl_start,@function\n_dl_start:\n"
         " xor %rbp,%rbp\n mov %rsp,%rdi\n and $-16,%rsp\n call _dl_start_c\n"
         /* rax: the stack to give the program (argv may have moved), rdx: the entry */
         " mov %rax,%rsp\n mov %rdx,%r11\n lea fini_all(%rip),%rdx\n xor %eax,%eax\n jmp *%r11\n");
+#endif
 
 struct start { long *sp; uintptr_t entry; };
 extern const char __ehdr_start[] __attribute__((visibility("hidden")));
@@ -602,12 +747,16 @@ __attribute__((used)) struct start _dl_start_c(long *sp)
     for (av = (long *)envp; *av; av++) {}
     auxv_p = av + 1;
     environ = envp;
+    dl_debug = getenv("LD_CHAMESLE_DEBUG") != 0;
 
     self_obj.base = base;
     self_obj.dyn = _DYNAMIC;
     self_obj.self = 1;
     self_obj.name = self_name;
     obj_dyn(&self_obj);
+    self_obj.phdr = (Phdr *)(base + ((Ehdr *)base)->e_phoff);
+    self_obj.phnum = ((Ehdr *)base)->e_phnum;
+    obj_phdrs(&self_obj);
 
     main_obj.main = 1;
     if (aux(auxv_p, AT_ENTRY) == base + ((Ehdr *)base)->e_entry) {
@@ -626,6 +775,9 @@ __attribute__((used)) struct start _dl_start_c(long *sp)
                 if (a[0] == AT_ENTRY) a[1] = (long)(m->base + ((Ehdr *)h)->e_entry);
                 if (a[0] == AT_PHDR) a[1] = (long)(m->base + ((Ehdr *)h)->e_phoff);
                 if (a[0] == AT_PHNUM) a[1] = ((Ehdr *)h)->e_phnum;
+#ifdef __FreeBSD__
+                if (a[0] == AT_EXECPATH) { static char ep[1024]; if (realpath(argv[1], ep)) a[1] = (long)ep; }
+#endif
             }
         }
         sp[1] = argc - 1;
@@ -636,8 +788,9 @@ __attribute__((used)) struct start _dl_start_c(long *sp)
         Phdr *ph = (Phdr *)aux(auxv_p, AT_PHDR);
         main_obj.phdr = ph;
         main_obj.phnum = aux(auxv_p, AT_PHNUM);
-        for (i = 0; i < main_obj.phnum; i++) if (ph[i].p_type == PT_PHDR) main_obj.base = (uintptr_t)ph - ph[i].p_vaddr;
-        if (!main_obj.base) for (i = 0; i < main_obj.phnum; i++) if (ph[i].p_type == PT_LOAD) { main_obj.base = (uintptr_t)ph - ph[i].p_offset - ph[i].p_vaddr + ph[i].p_offset; break; }
+        int found = 0;
+        for (i = 0; i < main_obj.phnum; i++) if (ph[i].p_type == PT_PHDR) { main_obj.base = (uintptr_t)ph - ph[i].p_vaddr; found = 1; }
+        if (!found) for (i = 0; i < main_obj.phnum; i++) if (ph[i].p_type == PT_LOAD) { main_obj.base = (uintptr_t)ph - ph[i].p_offset - ph[i].p_vaddr + ph[i].p_offset; break; }
         obj_phdrs(&main_obj);
         if (!main_obj.dyn) die_("the program has no dynamic section", 0);
         obj_dyn(&main_obj);
@@ -651,11 +804,26 @@ __attribute__((used)) struct start _dl_start_c(long *sp)
     append(&main_obj);
     if ((bad = load_deps(&main_obj))) die_("cannot find ", bad);
     if (!listed(&self_obj)) append(&self_obj);   /* this libc is in the scope even when the program names no libc */
+    if (getenv("LD_TRACE_LOADED_OBJECTS") || dl_debug) {     /* ldd */
+        FILE *f = dl_debug ? stderr : stdout;
+        for (o = objs; o; o = o->next) fprintf(f, "\t%s => %s (%#lx)\n", o->main ? "" : o->self ? "libc" : strrchr(o->name, '/') ? strrchr(o->name, '/') + 1 : o->name, o->self ? "libc-chamesle.so" : o->name, (unsigned long)o->base);
+        fflush(f);
+        if (!dl_debug) _exit(0);
+    }
     for (o = objs; o; o = o->next) tls_place(o);
+#ifdef __FreeBSD__
+    stack_guard((const unsigned char *)aux(auxv_p, AT_CANARY), aux(auxv_p, AT_CANARYLEN));
+    rune_fill();
+    tls_setup(0);
+#else
     tls_setup((const unsigned char *)aux(auxv_p, AT_RANDOM));
+#endif
     for (o = objs; o; o = o->next) if (!o->self) relocate(o, 0);
     for (o = objs; o; o = o->next) if (!o->self) relocate(o, 1);
     relocate(&self_obj, 1);           /* again, now that the program's copies of stdout, optind and the rest exist */
+    for (o = objs; o; o = o->next) if (!o->self) relocate(o, 2);
+    for (o = objs; o; o = o->next) if (!o->self) relocate(o, 3);
+    environ = envp;
     for (o = objs; o; o = o->next) if (o->relro && !o->main) mprotect((void *)(o->relro & ~4095UL), ((o->relro + o->relrosz + 4095) & ~4095UL) - (o->relro & ~4095UL), PROT_READ);
 
     run_argc = argc;
@@ -666,6 +834,15 @@ __attribute__((used)) struct start _dl_start_c(long *sp)
         for (o = objs; o && n < 256; o = o->next) if (!o->main) list[n++] = o;
         while (n--) obj_init(list[n]);
     }
+#ifdef __FreeBSD__
+    {   /* rtld runs ctors before _start too */
+        char *sl = argv[0] ? strrchr(argv[0], '/') : 0;
+        size_t k;
+        __progname = sl ? sl + 1 : argv[0];
+        for (k = 0; k < main_obj.npreinit; k++) ((void (*)(int, char **, char **))((uintptr_t *)main_obj.preinit)[k])(argc, argv, environ);
+        obj_init(&main_obj);
+    }
+#endif
     ret.sp = sp;
     ret.entry = aux(auxv_p, AT_ENTRY);
     return ret;
@@ -718,6 +895,8 @@ void *dlopen(const char *name, int flags)
     if ((bad = load_deps(first))) { snprintf(dl_err, sizeof dl_err, "%s: needs %s, which is not there", name, bad); return 0; }
     for (o = first; o; o = o->next) relocate(o, 0);
     for (o = first; o; o = o->next) relocate(o, 1);
+    for (o = first; o; o = o->next) relocate(o, 2);
+    for (o = first; o; o = o->next) relocate(o, 3);
     {
         struct obj *list[256];
         int n = 0;
@@ -781,3 +960,6 @@ unsigned long getauxval(unsigned long k) { return auxv_p ? aux(auxv_p, k) : 0; }
 #include "compat.h"
 #include "threads.h"
 #include "regex.h"
+#ifdef __FreeBSD__
+#include "fbsd.h"
+#endif

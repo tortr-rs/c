@@ -1,4 +1,6 @@
+#endif
 /* ---- system call numbers [chamesle] ---- */
+#ifndef __FreeBSD__
 #ifndef SYS_read
 #define SYS_read 0
 #endif

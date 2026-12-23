@@ -31,7 +31,7 @@ typedef int pid_t;
 typedef int mode_t;
 typedef unsigned int uid_t;    /* [rifle] */
 typedef unsigned int gid_t;
-#ifdef __i386__
+#if defined(__i386__) || defined(__FreeBSD__)
 typedef unsigned long long dev_t;
 typedef unsigned long long ino_t;
 #else
@@ -99,7 +99,33 @@ extern long sys6(long n, long a, long b, long c, long d, long e, long f);
 #else
 long sys6(long n, long a, long b, long c, long d, long e, long f);
 #endif
-#ifdef __i386__
+#if defined(__FreeBSD__) && defined(__i386__)
+/* i386: args on the stack past a fake return address, carry: eax is errno.
+ * sys8: 64-bit args take two words */
+#ifdef C_DECLS_ONLY
+extern long sys8(long n, long a, long b, long c, long d, long e, long f, long g, long h);
+#else
+long sys8(long n, long a, long b, long c, long d, long e, long f, long g, long h);
+#endif
+#ifdef C_DECLS_ONLY
+extern long long sys8ll(long n, long a, long b, long c, long d, long e, long f, long g, long h);
+#else
+long long sys8ll(long n, long a, long b, long c, long d, long e, long f, long g, long h);
+#endif
+#ifndef C_DECLS_ONLY
+__asm__(".text\n.global sys6\n.global sys8\n.global sys8ll\nsys6:\nsys8:\nsys8ll:\n"
+        " push %ebp\n mov %esp,%ebp\n push 40(%ebp)\n push 36(%ebp)\n push 32(%ebp)\n push 28(%ebp)\n"
+        " push 24(%ebp)\n push 20(%ebp)\n push 16(%ebp)\n push 12(%ebp)\n push $0\n mov 8(%ebp),%eax\n"
+        " int $0x80\n jnc 1f\n neg %eax\n mov $-1,%edx\n1: leave\n ret\n");
+#endif
+#elif defined(__FreeBSD__)
+/* carry set: rax is errno */
+#ifndef C_DECLS_ONLY
+__asm__(".text\n.global sys6\nsys6:\n"
+        " mov %rdi,%rax\n mov %rsi,%rdi\n mov %rdx,%rsi\n mov %rcx,%rdx\n mov %r8,%r10\n mov %r9,%r8\n"
+        " mov 8(%rsp),%r9\n syscall\n jnc 1f\n neg %rax\n1: ret\n");
+#endif
+#elif defined(__i386__)
 /* i386: int 0x80, the number in eax, the arguments in ebx ecx edx esi edi ebp */
 #ifndef C_DECLS_ONLY
 __asm__(".text\n.global sys6\nsys6:\n push %ebx\n push %esi\n push %edi\n push %ebp\n"
@@ -119,7 +145,169 @@ __asm__(".text\n.global sys6\nsys6:\n"
 #define sys2(n, a, b) sys6(n, (long)(a), (long)(b), 0, 0, 0, 0)
 #define sys3(n, a, b, c) sys6(n, (long)(a), (long)(b), (long)(c), 0, 0, 0)
 
-#ifdef __i386__
+#if defined(__FreeBSD__)
+/* same numbers on amd64 and i386; the rest by hand under __FreeBSD__ */
+#define SYS_accept 30
+#define SYS_accept4 541
+#define SYS_access 33
+#define SYS_bind 104
+#define SYS_chdir 12
+#define SYS_chmod 15
+#define SYS_chown 16
+#define SYS_chroot 61
+#define SYS_clock_getres 234
+#define SYS_clock_gettime 232
+#define SYS_clock_nanosleep 244
+#define SYS_close 6
+#define SYS_connect 98
+#define SYS_copy_file_range 569
+#define SYS_dup 41
+#define SYS_dup2 90
+#define SYS_execve 59
+#define SYS_faccessat 489
+#define SYS_fchdir 13
+#define SYS_fchmod 124
+#define SYS_fchmodat 490
+#define SYS_fchown 123
+#define SYS_fchownat 491
+#define SYS_fcntl 92
+#define SYS_fdatasync 550
+#define SYS_flock 131
+#define SYS_fork 2
+#define SYS_fstat 551
+#define SYS_fstatfs 556
+#define SYS_fsync 95
+#define SYS_ftruncate 480
+#define SYS_getegid 43
+#define SYS_geteuid 25
+#define SYS_getgid 47
+#define SYS_getgroups 595
+#define SYS_getitimer 86
+#define SYS_getpeername 31
+#define SYS_getpgid 207
+#define SYS_getpgrp 81
+#define SYS_getpid 20
+#define SYS_getppid 39
+#define SYS_getpriority 100
+#define SYS_getrandom 563
+#define SYS_getrlimit 194
+#define SYS_getrusage 117
+#define SYS_getsid 310
+#define SYS_getsockname 32
+#define SYS_getsockopt 118
+#define SYS_gettimeofday 116
+#define SYS_getuid 24
+#define SYS_ioctl 54
+#define SYS_kill 37
+#define SYS_lchown 254
+#define SYS_link 9
+#define SYS_linkat 495
+#define SYS_listen 106
+#define SYS_lseek 478
+#define SYS_madvise 75
+#define SYS_mkdir 136
+#define SYS_mkdirat 496
+#define SYS_mknodat 559
+#define SYS_mmap 477
+#define SYS_mprotect 74
+#define SYS_msync 65
+#define SYS_munmap 73
+#define SYS_nanosleep 240
+#define SYS_open 5
+#define SYS_openat 499
+#define SYS_pipe2 542
+#define SYS_poll 209
+#define SYS_ppoll 545
+#define SYS_read 3
+#define SYS_readlink 58
+#define SYS_readlinkat 500
+#define SYS_readv 120
+#define SYS_recvfrom 29
+#define SYS_recvmsg 27
+#define SYS_rename 128
+#define SYS_renameat 501
+#define SYS_rmdir 137
+#define SYS_sched_yield 331
+#define SYS_select 93
+#define SYS_sendmsg 28
+#define SYS_sendto 133
+#define SYS_setgid 181
+#define SYS_setgroups 596
+#define SYS_setitimer 83
+#define SYS_setpgid 82
+#define SYS_setpriority 96
+#define SYS_setregid 127
+#define SYS_setresgid 312
+#define SYS_setresuid 311
+#define SYS_setreuid 126
+#define SYS_setrlimit 195
+#define SYS_setsid 147
+#define SYS_setsockopt 105
+#define SYS_setuid 23
+#define SYS_shutdown 134
+#define SYS_sigaltstack 53
+#define SYS_socket 97
+#define SYS_socketpair 135
+#define SYS_statfs 555
+#define SYS_symlink 57
+#define SYS_symlinkat 502
+#define SYS_sync 36
+#define SYS_truncate 479
+#define SYS_umask 60
+#define SYS_unlink 10
+#define SYS_unlinkat 503
+#define SYS_utimensat 547
+#define SYS_utimes 138
+#define SYS_vfork 66
+#define SYS_wait4 7
+#define SYS_write 4
+#define SYS_writev 121
+#define SYS_exit 1
+#define SYS_pread 475
+#define SYS_pwrite 476
+#define SYS_fstatat 552
+#define SYS___getcwd 326
+#define SYS_getdirentries 554
+#define SYS_thr_self 432
+#define SYS_thr_kill 433
+#define SYS_thr_kill2 481
+#define SYS_sigaction 416
+#define SYS_sigprocmask 340
+#define SYS_sigpending 343
+#define SYS_sigsuspend 341
+#define SYS_sigtimedwait 345
+#define SYS_sigreturn 417
+#define SYS_cpuset_getaffinity 487
+#define SYS_unmount 22
+#define SYS_nmount 378
+#define SYS___sysctl 202
+#define SYS___sysctlbyname 570
+#define SYS_procctl 544
+#define SYS_rfork 251
+#define SYS_pdfork 518
+#define SYS_pdkill 519
+#define SYS_pdwait 601
+#define SYS_kqueue 362
+#define SYS_kevent 560
+#define SYS_reboot 55
+#define SYS_kldload 304
+#define SYS_kldfind 306
+#define SYS_issetugid 253
+#define SYS_cap_enter 516
+#define SYS_cap_rights_limit 533
+#define SYS__umtx_op 454
+#define SYS_thr_new 455
+#define SYS_extattr_get_fd 372
+#define SYS_posix_fallocate 530
+#define SYS_getfsstat 557
+#define SYS_posix_openpt 504
+#define SYS_clock_settime 233
+#define SYS_settimeofday 122
+#define SYS_chamesle_faraday 700
+#define SYS_chamesle_foobar 701
+#define SYS_chamesle_origin 702
+#define O_LARGEFILE 0
+#elif defined(__i386__)
 /* where i386 has an old call and a new one, the new one: stat64, mmap2, _llseek, the 32-bit uids */
 #define SYS_accept 364
 #define SYS_accept4 364
@@ -284,7 +472,7 @@ __asm__(".text\n.global sys6\nsys6:\n"
 #define O_LARGEFILE 0
 #endif
 
-#ifndef __i386__
+#if !defined(__i386__) && !defined(__FreeBSD__)
 #define SYS_read 0
 #define SYS_write 1
 #define SYS_open 2
@@ -327,6 +515,53 @@ extern int errno;
 int errno;
 #endif
 #endif
+#ifdef __FreeBSD__
+#define EPERM 1
+#define ENOENT 2
+#define ESRCH 3
+#define EINTR 4
+#define EIO 5
+#define ENXIO 6
+#define E2BIG 7
+#define ENOEXEC 8
+#define EBADF 9
+#define ECHILD 10
+#define EAGAIN 35
+#define ENOMEM 12
+#define EACCES 13
+#define EFAULT 14
+#define EBUSY 16
+#define EEXIST 17
+#define EXDEV 18
+#define ENODEV 19
+#define ENOTDIR 20
+#define EISDIR 21
+#define EINVAL 22
+#define ENFILE 23
+#define EMFILE 24
+#define ENOTTY 25
+#define ETXTBSY 26
+#define EFBIG 27
+#define ENOSPC 28
+#define ESPIPE 29
+#define EROFS 30
+#define EMLINK 31
+#define EPIPE 32
+#define EDOM 33
+#define ERANGE 34
+#define EDEADLK 11
+#define ENAMETOOLONG 63
+#define ENOSYS 78
+#define ENOTEMPTY 66
+#define ELOOP 62
+#define ENODATA 87
+#define EOVERFLOW 84
+#define EILSEQ 86
+#define EOPNOTSUPP 45
+#define ETIMEDOUT 60
+#define ESTALE 70
+#define EDQUOT 69
+#else
 #define EPERM 1
 #define ENOENT 2
 #define ESRCH 3
@@ -372,10 +607,36 @@ int errno;
 #define ETIMEDOUT 110
 #define ESTALE 116
 #define EDQUOT 122
+#endif
 #ifndef C_DECLS_ONLY
 static long fail(long r) { if (r < 0 && r > -4096) { errno = -r; return -1; } return r; }
 #endif
 
+#ifdef __FreeBSD__
+#define O_RDONLY 0
+#define O_WRONLY 1
+#define O_RDWR 2
+#define O_CREAT 01000
+#define O_TRUNC 02000
+#define O_APPEND 010
+#define O_EXCL 04000          /* [rifle] */
+#define O_NOCTTY 0100000
+#define O_NONBLOCK 04
+#define O_SYNC 0200
+#define O_DIRECTORY 0400000
+#define O_NOFOLLOW 0400
+#define O_CLOEXEC 04000000
+#define AT_FDCWD (-100)
+#define AT_SYMLINK_NOFOLLOW 0x200
+#define AT_REMOVEDIR 0x800
+#define SEEK_SET 0
+#define SEEK_CUR 1
+#define SEEK_END 2
+#define PROT_READ 1
+#define PROT_WRITE 2
+#define PROT_EXEC 4
+#define _SC_PAGESIZE 30
+#else
 #define O_RDONLY 0
 #define O_WRONLY 1
 #define O_RDWR 2
@@ -399,6 +660,7 @@ static long fail(long r) { if (r < 0 && r > -4096) { errno = -r; return -1; } re
 #define PROT_WRITE 2
 #define PROT_EXEC 4
 #define _SC_PAGESIZE 30
+#endif
 
 ssize_t read(int fd, void *buf, size_t n)
 #ifdef C_DECLS_ONLY
@@ -428,7 +690,15 @@ int close(int fd)
 #else
 { return fail(sys1(SYS_close, fd)); }
 #endif
-#ifdef __i386__
+#if defined(__FreeBSD__) && defined(__i386__)
+/* 64-bit: two words, low first; results in edx:eax */
+off_t lseek(int fd, off_t off, int whence)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ long long r = sys8ll(SYS_lseek, fd, (long)off, (long)(off >> 32), whence, 0, 0, 0, 0); return r < 0 ? fail(r) : r; }
+#endif
+#elif defined(__i386__)
 /* i386 hands 64-bit offsets over in two halves, high first for _llseek */
 off_t lseek(int fd, off_t off, int whence)
 #ifdef C_DECLS_ONLY
@@ -448,11 +718,11 @@ off_t lseek(int fd, off_t off, int whence)
 { return fail(sys3(SYS_lseek, fd, off, whence)); }
 #endif
 #endif
-int ioctl(int fd, unsigned long req, void *arg)
+int ioctl(int fd, unsigned long req, ...)
 #ifdef C_DECLS_ONLY
 ;
 #else
-{ return fail(sys3(SYS_ioctl, fd, req, arg)); }
+{ va_list ap; long arg; va_start(ap, req); arg = va_arg(ap, long); va_end(ap); return fail(sys3(SYS_ioctl, fd, req, arg)); }
 #endif
 int mprotect(void *p, size_t n, int prot)
 #ifdef C_DECLS_ONLY
@@ -490,6 +760,47 @@ pid_t waitpid(pid_t pid, int *status, int options)
 #else
 { return fail(sys6(SYS_wait4, pid, (long)status, options, 0, 0, 0)); }
 #endif
+#ifdef __FreeBSD__
+/* nmount: "a=b,c" -> a=b, c= */
+int mount(const char *src, const char *dst, const char *type, unsigned long flags, const void *data)
+#ifdef C_DECLS_ONLY
+;
+#else
+{
+    struct { const char *base; size_t len; } iov[64];
+    char opts[512], *o;
+    int n = 0, fl = 0, i;
+
+    if (flags & 1) fl |= 0x1;               /* MS_RDONLY: MNT_RDONLY */
+    if (flags & 2) fl |= 0x8;               /* MS_NOSUID: MNT_NOSUID */
+    if (flags & 8) fl |= 0x4;               /* MS_NOEXEC: MNT_NOEXEC */
+    if (flags & 32) fl |= 0x10000;          /* MS_REMOUNT: MNT_UPDATE */
+    char sfs[2344];      /* f_fstypename at 280 */
+    if ((!type || !*type) && (flags & 32) && sys2(SYS_statfs, dst, sfs) == 0) type = sfs + 280;
+    iov[n++].base = "fstype"; iov[n++].base = type;
+    iov[n++].base = "fspath"; iov[n++].base = dst;
+    if (src && *src) { iov[n++].base = "from"; iov[n++].base = src; }
+    /* MNT_UPDATE keeps old opts unless told ro or rw */
+    if (flags & 32) { iov[n++].base = flags & 1 ? "ro" : "rw"; iov[n++].base = ""; }
+    for (i = 0; data && i < 511 && ((const char *)data)[i]; i++)
+        opts[i] = ((const char *)data)[i];
+    opts[data ? i : 0] = 0;
+    for (o = opts; *o && n < 62; ) {
+        iov[n++].base = o;
+        while (*o && *o != '=' && *o != ',') o++;
+        if (*o == '=') { *o++ = 0; iov[n++].base = o; while (*o && *o != ',') o++; }
+        else iov[n++].base = "";
+        if (*o) *o++ = 0;
+    }
+    for (i = 0; i < n; i++) {
+        const char *c = iov[i].base;
+        while (*c) c++;
+        iov[i].len = c - iov[i].base + 1;
+    }
+    return fail(sys3(SYS_nmount, iov, n, fl));
+}
+#endif
+#else
 int mount(const char *src, const char *dst, const char *type, unsigned long flags, const void *data)
 #ifdef C_DECLS_ONLY
 ;
@@ -498,17 +809,36 @@ int mount(const char *src, const char *dst, const char *type, unsigned long flag
     return fail(sys6(SYS_mount, (long)src, (long)dst, (long)type, flags, (long)data, 0));
 }
 #endif
+#endif
+#ifdef __FreeBSD__
+char *getcwd(char *buf, size_t n)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ return fail(sys2(SYS___getcwd, buf, n)) < 0 ? NULL : buf; }
+#endif
+#else
 char *getcwd(char *buf, size_t n)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { return fail(sys2(SYS_getcwd, buf, n)) < 0 ? NULL : buf; }
 #endif
+#endif
+#ifdef __FreeBSD__
+time_t time(time_t *t)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ long ts[2] = { 0, 0 }; sys2(SYS_clock_gettime, 0, ts); if (t) *t = ts[0]; return ts[0]; }
+#endif
+#else
 time_t time(time_t *t)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { time_t now = sys1(SYS_time, 0); if (t) *t = now; return now; }
+#endif
 #endif
 long sysconf(int name)
 #ifdef C_DECLS_ONLY
@@ -516,11 +846,20 @@ long sysconf(int name)
 #else
 { return name == _SC_PAGESIZE ? 4096 : -1; }
 #endif
+#ifdef __FreeBSD__
+int creat(const char *path, mode_t mode)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ return fail(sys3(SYS_open, path, 0x601 /* O_WRONLY|O_CREAT|O_TRUNC */, mode)); }
+#endif
+#else
 int creat(const char *path, mode_t mode)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { return fail(sys2(SYS_creat, path, mode)); }
+#endif
 #endif
 int chdir(const char *path)
 #ifdef C_DECLS_ONLY
@@ -540,11 +879,20 @@ int dup(int fd)
 #else
 { return fail(sys1(SYS_dup, fd)); }
 #endif
+#ifdef __FreeBSD__
+int pipe(int fd[2])
+#ifdef C_DECLS_ONLY
+;
+#else
+{ return fail(sys2(SYS_pipe2, fd, 0)); }
+#endif
+#else
 int pipe(int fd[2])
 #ifdef C_DECLS_ONLY
 ;
 #else
 { return fail(sys1(SYS_pipe, fd)); }
+#endif
 #endif
 pid_t getpid(void)
 #ifdef C_DECLS_ONLY
@@ -569,12 +917,43 @@ pid_t wait(int *status)
 #ifndef C_DECLS_ONLY
 static char *cur_brk;
 #endif
+#ifdef __FreeBSD__
+/* no brk: one heap reserved up front */
+#ifdef __i386__
+#define C_HEAP (256L << 20)
+#else
+#define C_HEAP (16L << 30)
+#endif
+#ifndef C_DECLS_ONLY
+static char *heap_lo;
+#endif
+#ifndef C_DECLS_ONLY
+static long c_brk(char *p)
+{
+    if (!heap_lo) {
+#ifdef __i386__
+        long r = sys8(SYS_mmap, 0, C_HEAP, 3, 0x1002 /* MAP_ANON|MAP_PRIVATE */, -1, 0, 0, 0);
+#else
+        long r = sys6(SYS_mmap, 0, C_HEAP, 3, 0x1002 /* MAP_ANON|MAP_PRIVATE */, -1, 0);
+#endif
+        if (r < 0 && r > -4096) return 0;
+        heap_lo = (char *)r;
+    }
+    if (p == 0) return (long)heap_lo;
+    if (p < heap_lo || p > heap_lo + C_HEAP) return (long)cur_brk;
+    return (long)p;
+}
+#endif
+#define sys1_brk(p) c_brk((char *)(p))
+#else
+#define sys1_brk(p) sys1(SYS_brk, p)
+#endif
 int brk(void *p)
 #ifdef C_DECLS_ONLY
 ;
 #else
 {
-    char *r = (char *)sys1(SYS_brk, p);
+    char *r = (char *)sys1_brk(p);
     cur_brk = r;
     if (r != p) { errno = ENOMEM; return -1; }
     return 0;
@@ -586,7 +965,7 @@ void *sbrk(long n)
 #else
 {
     char *old;
-    if (!cur_brk) cur_brk = (char *)sys1(SYS_brk, 0);
+    if (!cur_brk) cur_brk = (char *)sys1_brk(0);
     old = cur_brk;
     if (n && brk(old + n) < 0) return (void *)-1;
     return old;
@@ -594,7 +973,40 @@ void *sbrk(long n)
 #endif
 
 /* ---- files' details ---- */
-#ifdef __i386__
+#if defined(__FreeBSD__) && defined(__i386__)
+/* i386: 32-bit times, each with a pad word */
+struct stat {
+    unsigned long long st_dev, st_ino, st_nlink;
+    unsigned short st_mode;
+    short st_bsdflags;
+    unsigned int st_uid, st_gid;
+    int pad0;
+    unsigned long long st_rdev;
+    int pad_a; long st_atime, st_atime_nsec;
+    int pad_m; long st_mtime, st_mtime_nsec;
+    int pad_c; long st_ctime, st_ctime_nsec;
+    int pad_b; long st_birthtime, st_birthtime_nsec;
+    long long st_size, st_blocks;
+    int st_blksize;
+    unsigned int st_flags;
+    unsigned long long st_gen, st_filerev, spare[9];
+};
+#elif defined(__FreeBSD__)
+struct stat {
+    unsigned long st_dev, st_ino, st_nlink;
+    unsigned short st_mode;
+    short st_bsdflags;
+    unsigned int st_uid, st_gid;
+    int pad0;
+    unsigned long st_rdev;
+    long st_atime, st_atime_nsec, st_mtime, st_mtime_nsec, st_ctime, st_ctime_nsec;
+    long st_birthtime, st_birthtime_nsec;
+    long st_size, st_blocks;
+    int st_blksize;
+    unsigned int st_flags;
+    unsigned long st_gen, st_filerev, spare[9];
+};
+#elif defined(__i386__)
 /* the kernel's stat64 */
 struct stat {
     unsigned long long st_dev;
@@ -647,11 +1059,20 @@ struct stat {
 #define S_ISFIFO(m) (((m) & S_IFMT) == S_IFIFO)
 #define S_ISLNK(m) (((m) & S_IFMT) == S_IFLNK)
 #define S_ISSOCK(m) (((m) & S_IFMT) == S_IFSOCK)
+#ifdef __FreeBSD__
+int stat(const char *path, struct stat *st)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ return fail(sys6(SYS_fstatat, -100, (long)path, (long)st, 0, 0, 0)); }
+#endif
+#else
 int stat(const char *path, struct stat *st)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { return fail(sys2(SYS_stat, path, st)); }
+#endif
 #endif
 int fstat(int fd, struct stat *st)
 #ifdef C_DECLS_ONLY
@@ -661,7 +1082,32 @@ int fstat(int fd, struct stat *st)
 #endif
 
 /* ---- the terminal ---- */
+#ifdef __FreeBSD__
+struct termios { unsigned int c_iflag, c_oflag, c_cflag, c_lflag; unsigned char c_cc[20]; unsigned int c_ispeed, c_ospeed; };
+#define IUTF8 0x4000
+#else
 struct termios { unsigned int c_iflag, c_oflag, c_cflag, c_lflag; unsigned char c_line, c_cc[19]; };
+#endif
+#ifdef __FreeBSD__
+#define TCGETS 0x402c7413
+#define TCSETSW 0x802c7415
+#define VINTR 8
+#define VQUIT 9
+#define VERASE 3
+#define VKILL 5
+#define VEOF 0
+#define VTIME 17
+#define VMIN 16
+#define ICRNL 0400
+#define IXON 01000
+#define OPOST 01
+#define ONLCR 02
+#define TAB3 04
+#define ISIG 0200
+#define ICANON 0400
+#define ECHO 010
+#define IEXTEN 02000
+#else
 #define TCGETS 0x5401
 #define TCSETSW 0x5403
 #define VINTR 0
@@ -680,6 +1126,7 @@ struct termios { unsigned int c_iflag, c_oflag, c_cflag, c_lflag; unsigned char 
 #define ICANON 02
 #define ECHO 010
 #define IEXTEN 0100000
+#endif
 int tcgetattr(int fd, struct termios *t)
 #ifdef C_DECLS_ONLY
 ;
@@ -711,6 +1158,21 @@ typedef void (*sighandler_t)(int);
 #define SIGQUIT 3
 #define SIGKILL 9
 #define SIGTERM 15
+#ifdef __FreeBSD__
+#define SIGCHLD 20
+/* no restorer, the kernel has its own trampoline */
+struct c_sigaction { sighandler_t handler; int flags; unsigned int mask[4]; };
+sighandler_t signal(int n, sighandler_t f)
+#ifdef C_DECLS_ONLY
+;
+#else
+{
+    struct c_sigaction new = { f, 0x2 /* SA_RESTART */, { 0 } }, old;
+    if (fail(sys3(SYS_sigaction, n, &new, &old)) < 0) return SIG_ERR;
+    return old.handler;
+}
+#endif
+#else
 #define SIGCHLD 17
 #ifdef C_DECLS_ONLY
 extern void c_restore_rt(void);
@@ -743,15 +1205,25 @@ sighandler_t signal(int n, sighandler_t f)
     return old.handler;
 }
 #endif
+#endif /* __FreeBSD__ */
+#ifdef __FreeBSD__
+__attribute__((noreturn)) void _exit(int code)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ for (;;) sys1(SYS_exit, code); }
+#endif
+#else
 __attribute__((noreturn)) void _exit(int code)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { for (;;) sys1(SYS_exit_group, code); }
 #endif   /* every thread, not just this one */
+#endif
 
 /* ---- more system calls [rifle] ---- */
-#ifndef __i386__
+#if !defined(__i386__) && !defined(__FreeBSD__)
 #define SYS_lstat 6
 #define SYS_access 21
 #define SYS_mremap 25
@@ -816,27 +1288,70 @@ __attribute__((noreturn)) void _exit(int code)
 #define W_OK 2
 #define X_OK 1
 #define F_OK 0
+#ifdef __FreeBSD__
+#define UTIME_NOW (-1L)
+#define UTIME_OMIT (-2L)
+#else
 #define UTIME_NOW ((1L << 30) - 1L)
 #define UTIME_OMIT ((1L << 30) - 2L)
+#endif
 struct timespec { long tv_sec, tv_nsec; };
+#ifdef __FreeBSD__
+struct utsname { char sysname[256], nodename[256], release[256], version[256], machine[256], domainname[256]; };
+#else
 struct utsname { char sysname[65], nodename[65], release[65], version[65], machine[65], domainname[65]; };
+#endif
+#ifdef __FreeBSD__
+struct statfs {
+    unsigned int f_version, f_type;
+    unsigned long long f_flags, f_bsize, f_iosize, f_blocks, f_bfree;
+    long long f_bavail;
+    unsigned long long f_files;
+    long long f_ffree;
+    unsigned long long f_syncwrites, f_asyncwrites, f_syncreads, f_asyncreads;
+    unsigned int f_nvnodelistsize, f_spare0;
+    unsigned long long f_spare[9];
+    unsigned int f_namelen, f_owner;     /* f_namemax */
+    int f_fsid[2];
+    char f_charspare[80], f_fstypename[16], f_mntfromname[1024], f_mntonname[1024];
+};
+#else
 struct statfs {
     long f_type, f_bsize;
     unsigned long f_blocks, f_bfree, f_bavail, f_files, f_ffree;
     int f_fsid[2];
     long f_namelen, f_frsize, f_flags, f_spare[4];
 };
+#endif
+#ifdef __FreeBSD__
+int lstat(const char *path, struct stat *st)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ return fail(sys6(SYS_fstatat, -100, (long)path, (long)st, 0x200 /* AT_SYMLINK_NOFOLLOW */, 0, 0)); }
+#endif
+#else
 int lstat(const char *path, struct stat *st)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { return fail(sys2(SYS_lstat, path, st)); }
 #endif
+#endif
+#ifdef __FreeBSD__
+int fstatat(int dirfd, const char *path, struct stat *st, int flags)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ return fail(sys6(SYS_fstatat, dirfd, (long)path, (long)st, flags, 0, 0)); }
+#endif
+#else
 int fstatat(int dirfd, const char *path, struct stat *st, int flags)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { return fail(sys6(SYS_newfstatat, dirfd, (long)path, (long)st, flags, 0, 0)); }
+#endif
 #endif
 int openat(int dirfd, const char *path, int flags, ...)
 #ifdef C_DECLS_ONLY
@@ -926,7 +1441,20 @@ int access(const char *path, int mode)
 #else
 { return fail(sys2(SYS_access, path, mode)); }
 #endif
-#ifdef __i386__
+#if defined(__i386__) && defined(__FreeBSD__)
+int truncate(const char *path, off_t n)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ return fail(sys3(SYS_truncate, path, (long)n, (long)(n >> 32))); }
+#endif
+int ftruncate(int fd, off_t n)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ return fail(sys3(SYS_ftruncate, fd, (long)n, (long)(n >> 32))); }
+#endif
+#elif defined(__i386__)
 int truncate(const char *path, off_t n)
 #ifdef C_DECLS_ONLY
 ;
@@ -971,17 +1499,42 @@ void sync(void)
 #else
 { sys0(SYS_sync); }
 #endif
+#ifdef __FreeBSD__
+int syncfs(int fd)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ sys0(SYS_sync); return 0; }
+#endif
+#else
 int syncfs(int fd)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { return fail(sys1(SYS_syncfs, fd)); }
 #endif
+#endif
+#if defined(__FreeBSD__) && defined(__i386__)
+int mknod(const char *path, mode_t mode, dev_t dev)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ return fail(sys6(SYS_mknodat, -100, (long)path, mode, (long)dev, (long)(dev >> 32), 0)); }
+#endif
+#elif defined(__FreeBSD__)
+int mknod(const char *path, mode_t mode, dev_t dev)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ return fail(sys6(SYS_mknodat, -100, (long)path, mode, (long)dev, 0, 0)); }
+#endif
+#else
 int mknod(const char *path, mode_t mode, dev_t dev)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { return fail(sys3(SYS_mknod, path, mode, dev)); }
+#endif
 #endif
 int mkfifo(const char *path, mode_t mode)
 #ifdef C_DECLS_ONLY
@@ -1013,17 +1566,52 @@ int kill(pid_t pid, int sig)
 #else
 { return fail(sys2(SYS_kill, pid, sig)); }
 #endif
+#ifdef __FreeBSD__
+/* from sysctl; kern.version is one line */
+int uname(struct utsname *u)
+#ifdef C_DECLS_ONLY
+;
+#else
+{
+    static const int mib[5][2] = { { 1, 1 }, { 1, 10 }, { 1, 2 }, { 1, 4 }, { 6, 1 } };
+    char *f[5] = { u->sysname, u->nodename, u->release, u->version, u->machine };
+    size_t n;
+    int i;
+    char *c;
+
+    for (c = (char *)u; c < (char *)(u + 1); c++) *c = 0;
+    for (i = 0; i < 5; i++) {
+        n = sizeof u->sysname - 1;
+        if (fail(sys6(SYS___sysctl, (long)mib[i], 2, (long)f[i], (long)&n, 0, 0)) < 0 && i != 3)
+            return -1;
+        f[i][sizeof u->sysname - 1] = 0;
+    }
+    for (c = u->version; *c; c++) if (*c == '\n') *c = 0;
+    return 0;
+}
+#endif
+#else
 int uname(struct utsname *u)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { return fail(sys1(SYS_uname, u)); }
 #endif
+#endif
+#ifdef __FreeBSD__
+int sethostname(const char *name, size_t n)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ static const int mib[2] = { 1, 10 }; return fail(sys6(SYS___sysctl, (long)mib, 2, 0, 0, (long)name, n)); }
+#endif
+#else
 int sethostname(const char *name, size_t n)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { return fail(sys2(SYS_sethostname, name, n)); }
+#endif
 #endif
 int nanosleep(const struct timespec *req, struct timespec *rem)
 #ifdef C_DECLS_ONLY
@@ -1079,11 +1667,30 @@ int getgroups(int n, gid_t *list)
 #else
 { return fail(sys2(SYS_getgroups, n, list)); }
 #endif
+#ifdef __FreeBSD__
+/* CPU_LEVEL_WHICH, CPU_WHICH_PID; id_t is 64-bit, two words on i386 */
+#ifdef __i386__
+int sched_getaffinity(pid_t pid, size_t n, void *mask)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ return fail(sys6(SYS_cpuset_getaffinity, 3, 2, pid ? pid : -1, pid ? 0 : -1, n, (long)mask)); }
+#endif
+#else
+int sched_getaffinity(pid_t pid, size_t n, void *mask)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ return fail(sys6(SYS_cpuset_getaffinity, 3, 2, pid ? pid : -1, n, (long)mask, 0)); }
+#endif
+#endif
+#else
 int sched_getaffinity(pid_t pid, size_t n, void *mask)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { return fail(sys3(SYS_sched_getaffinity, pid, n, mask)); }
+#endif
 #endif
 ssize_t getrandom(void *buf, size_t n, unsigned flags)
 #ifdef C_DECLS_ONLY
@@ -1091,7 +1698,38 @@ ssize_t getrandom(void *buf, size_t n, unsigned flags)
 #else
 { return fail(sys3(SYS_getrandom, buf, n, flags)); }
 #endif
+#ifdef __FreeBSD__
 #ifdef __i386__
+ssize_t pread(int fd, void *buf, size_t n, off_t off)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ return fail(sys6(SYS_pread, fd, (long)buf, n, (long)off, (long)(off >> 32), 0)); }
+#endif
+#else
+ssize_t pread(int fd, void *buf, size_t n, off_t off)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ return fail(sys6(SYS_pread, fd, (long)buf, n, off, 0, 0)); }
+#endif
+#endif
+#ifdef __i386__
+ssize_t pwrite(int fd, const void *buf, size_t n, off_t off)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ return fail(sys6(SYS_pwrite, fd, (long)buf, n, (long)off, (long)(off >> 32), 0)); }
+#endif
+#else
+ssize_t pwrite(int fd, const void *buf, size_t n, off_t off)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ return fail(sys6(SYS_pwrite, fd, (long)buf, n, off, 0, 0)); }
+#endif
+#endif
+#elif defined(__i386__)
 ssize_t pread(int fd, void *buf, size_t n, off_t off)
 #ifdef C_DECLS_ONLY
 ;
@@ -1369,7 +2007,13 @@ static char *malloc_cur, *malloc_end;
 #ifndef C_DECLS_ONLY
 static void *c_mmap(size_t len)
 {
+#if defined(__FreeBSD__) && defined(__i386__)
+    long p = sys8(SYS_mmap, 0, len, PROT_READ | PROT_WRITE, 0x1002 /* private, anonymous */, -1, 0, 0, 0);
+#elif defined(__FreeBSD__)
+    long p = sys6(SYS_mmap, 0, len, PROT_READ | PROT_WRITE, 0x1002 /* private, anonymous */, -1, 0);
+#else
     long p = sys6(SYS_mmap, 0, len, PROT_READ | PROT_WRITE, 0x22 /* private, anonymous */, -1, 0);
+#endif
     return (p < 0 && p > -4096) ? NULL : (void *)p;
 }
 #endif
@@ -1412,6 +2056,7 @@ static void free_raw_(void *p)
     if (!p) return;
     char *h = (char *)p - 16;
     size_t sz = *(size_t *)h;
+    if (sz == 1) { free_raw_(*(char **)(h + 8)); return; }     /* posix_memalign's */
     if (sz <= MALLOC_BIG) {
         int cl = 5; size_t c = 32;
         while (c < sz) { c <<= 1; cl++; }
@@ -1445,7 +2090,9 @@ void *realloc(void *p, size_t n)
     if (!p) return malloc(n);
     char *h = (char *)p - 16;
     size_t sz = *(size_t *)h, old = sz - 16;
+    if (sz == 1) { char *o = *(char **)(h + 8); old = *(size_t *)(o - 16) - 16 - ((char *)p - o); sz = 0; }
     if (n <= old) return p;
+#ifndef __FreeBSD__    /* no mremap */
     if (sz > MALLOC_BIG && n + 16 > n) {
         size_t len = (n + 16 + 4095) & ~4095UL;
         long q = sys6(SYS_mremap, (long)h, sz, len, 1 /* may move */, 0, 0);
@@ -1453,6 +2100,7 @@ void *realloc(void *p, size_t n)
         *(size_t *)q = len;
         return (char *)q + 16;
     }
+#endif
     void *q = malloc(n);
     if (q) { memcpy(q, p, old); free(p); }
     return q;
@@ -1736,11 +2384,14 @@ int gettimeofday(struct timeval *tv, void *tz)
 /* ---- files with buffers ----
  * a FILE reads or writes through one buffer. write: n bytes wait to go out. read: [pos, n) is what is left.
  * ug is a pushed back character plus one, mode is 0 full, 1 line, 2 none buffered, 3 not asked yet */
-/* built as libc-chamesle.so (C_GLIBC_FILE), a FILE starts the way glibc's does: _flags and the eight buffer pointers.
- * they stay zero, so glibc's inline getc and putc always take the slow way, __uflow and __overflow */
+/* libc-chamesle.so: starts like glibc's FILE (or FreeBSD's __sFILE with C_FBSD_FILE),
+ * buffer pointers kept 0 so the inline getc/putc always call in */
 typedef struct FILE {
 #ifdef C_GLIBC_FILE
     int g_flags; char *g_io[8];
+#endif
+#ifdef C_FBSD_FILE
+    unsigned char *b_p; int b_r, b_w; short b_flags, b_file; unsigned char *b_base; int b_size, b_lbfsize;
 #endif
     int fd, write, err, eof, n, pos, line, ug, mode, rd, wr, pid, append; struct FILE *next; char buf[4096];
 } FILE;
@@ -1748,8 +2399,15 @@ typedef long fpos_t;
 #define _IOFBF 0
 #define _IOLBF 1
 #define _IONBF 2
+#ifdef C_FBSD_FILE
+#ifndef C_DECLS_ONLY
+static FILE files_std[3] = { { .b_flags = 0x10, .b_file = 0, .fd = 0, .write = 0, .mode = 3, .rd = 1 }, { .b_flags = 0x10, .b_file = 1, .fd = 1, .write = 1, .mode = 3, .wr = 1 },
+    { .b_flags = 0x10, .b_file = 2, .fd = 2, .write = 1, .mode = 2, .wr = 1 } };
+#endif
+#else
 #ifndef C_DECLS_ONLY
 static FILE files_std[3] = { { .fd = 0, .write = 0, .mode = 3, .rd = 1 }, { .fd = 1, .write = 1, .mode = 3, .wr = 1 }, { .fd = 2, .write = 1, .mode = 2, .wr = 1 } };
+#endif
 #endif
 #ifndef C_DECLS_ONLY
 static FILE *c_files;
@@ -1839,6 +2497,7 @@ FILE *fdopen(int fd, const char *mode)
     f->write = !f->rd;
     f->append = mode[0] == 'a';
     f->next = c_files; c_files = f;
+    C_FSYNC(f);
     return f;
 }
 #endif
@@ -1866,6 +2525,7 @@ FILE *freopen(const char *path, const char *mode, FILE *f)
     f->rd = mode[0] == 'r' || strchr(mode, '+') != NULL;
     f->wr = mode[0] != 'r' || strchr(mode, '+') != NULL;
     f->write = !f->rd; f->n = f->pos = f->err = f->eof = f->ug = 0;
+    C_FSYNC(f);
     return f;
 }
 #endif
@@ -2520,7 +3180,11 @@ int execvp(const char *file, char *const argv[])
 
 /* ---- directories [rifle] ----
  * opendir/readdir over getdents64. readdir hands back a pointer into the buffer, good until the next call */
+#ifdef __FreeBSD__
+struct dirent { ino_t d_ino; long long d_off; unsigned short d_reclen; unsigned char d_type, d_pad0; unsigned short d_namlen, d_pad1; char d_name[256]; };
+#else
 struct dirent { ino_t d_ino; long long d_off; unsigned short d_reclen; unsigned char d_type; char d_name[256]; };
+#endif
 #define DT_UNKNOWN 0
 #define DT_FIFO 1
 #define DT_CHR 2
@@ -2559,7 +3223,11 @@ struct dirent *readdir(DIR *d)
 #else
 {
     if (d->pos >= d->len) {
+#ifdef __FreeBSD__
+        long r = sys6(SYS_getdirentries, d->fd, (long)d->buf, sizeof d->buf, 0, 0, 0);
+#else
         long r = sys3(SYS_getdents64, d->fd, d->buf, sizeof d->buf);
+#endif
         if (r <= 0) { if (r < 0) errno = -r; return NULL; }   /* errno stays alone at the end of the list */
         d->len = r; d->pos = 0;
     }
@@ -2583,7 +3251,13 @@ int dirfd(DIR *d)
 
 /* ---- users and groups [rifle] ----
  * read straight from /etc/passwd and /etc/group each time. no NSS, no caches: what's in the files is the answer */
+#ifdef __FreeBSD__
+struct passwd { char *pw_name, *pw_passwd; uid_t pw_uid; gid_t pw_gid; time_t pw_change; char *pw_class, *pw_gecos, *pw_dir, *pw_shell; time_t pw_expire; int pw_fields; };
+#define C_PW_CLASS(pw) ((pw)->pw_class = "")
+#else
 struct passwd { char *pw_name, *pw_passwd; uid_t pw_uid; gid_t pw_gid; char *pw_gecos, *pw_dir, *pw_shell; };
+#define C_PW_CLASS(pw)
+#endif
 struct group { char *gr_name, *gr_passwd; gid_t gr_gid; char **gr_mem; };
 #ifndef C_DECLS_ONLY
 static char *c_field(char **p)
@@ -2605,7 +3279,7 @@ static struct passwd *c_getpw(const char *name, long id)
         if (!line[0] || line[0] == '#') continue;
         pw.pw_name = c_field(&p); pw.pw_passwd = c_field(&p); uid = c_field(&p); gid = c_field(&p);
         pw.pw_gecos = c_field(&p); pw.pw_dir = c_field(&p); pw.pw_shell = c_field(&p);
-        pw.pw_uid = strtoul(uid, NULL, 10); pw.pw_gid = strtoul(gid, NULL, 10);
+        pw.pw_uid = strtoul(uid, NULL, 10); pw.pw_gid = strtoul(gid, NULL, 10); C_PW_CLASS(&pw);
         if (name ? !strcmp(pw.pw_name, name) : (long)pw.pw_uid == id) { fclose(f); return &pw; }
     }
     fclose(f);
@@ -2809,7 +3483,11 @@ int putenv(char *entry)
     {
         char **e = realloc(environ, (n + 2) * sizeof *e);
         if (!e) return -1;
+#ifdef __FreeBSD__
+        environ = e; memmove(e + 1, e, (n + 1) * sizeof *e); e[0] = entry;     /* newest first */
+#else
         environ = e; e[n] = entry; e[n + 1] = NULL;
+#endif
     }
     return 0;
 }
@@ -2913,8 +3591,15 @@ void c_start(long *sp)
 __asm__(".text\n.global _start\n_start:\n xor %ebp,%ebp\n mov %esp,%eax\n and $-16,%esp\n sub $12,%esp\n push %eax\n call c_start\n hlt\n");
 #endif
 #else
+#ifdef __FreeBSD__
+/* rdi = &argc; rsp is 16+8 aligned near it */
+#ifndef C_DECLS_ONLY
+__asm__(".text\n.global _start\n_start:\n xor %rbp,%rbp\n and $-16,%rsp\n call c_start\n hlt\n");
+#endif
+#else
 #ifndef C_DECLS_ONLY
 __asm__(".text\n.global _start\n_start:\n xor %rbp,%rbp\n mov %rsp,%rdi\n and $-16,%rsp\n call c_start\n hlt\n");
+#endif
 #endif
 #endif
 #endif
@@ -2926,7 +3611,7 @@ int strcoll(const char *a, const char *b)
 #else
 { return strcmp(a, b); }
 #endif
-#ifndef __i386__
+#if !defined(__i386__) && !defined(__FreeBSD__)
 #define SYS_getpriority 140
 #define SYS_setpriority 141
 #endif
@@ -2963,6 +3648,125 @@ ssize_t getline(char **lp, size_t *cap, FILE *f)
 /* ---- what the rest of the additions lean on [chamesle] ---- */
 #define sys4(n, a, b, c, d) sys6(n, (long)(a), (long)(b), (long)(c), (long)(d), 0, 0)
 #define sys5(n, a, b, c, d, e) sys6(n, (long)(a), (long)(b), (long)(c), (long)(d), (long)(e), 0)
+#ifdef __FreeBSD__
+#ifndef ENOTBLK
+#define ENOTBLK 15
+#endif
+#ifndef ENOMSG
+#define ENOMSG 83
+#endif
+#ifndef EPROTO
+#define EPROTO 92
+#endif
+#ifndef EBADMSG
+#define EBADMSG 89
+#endif
+#ifndef ENOTSOCK
+#define ENOTSOCK 38
+#endif
+#ifndef EDESTADDRREQ
+#define EDESTADDRREQ 39
+#endif
+#ifndef EMSGSIZE
+#define EMSGSIZE 40
+#endif
+#ifndef EPROTOTYPE
+#define EPROTOTYPE 41
+#endif
+#ifndef ENOPROTOOPT
+#define ENOPROTOOPT 42
+#endif
+#ifndef EPROTONOSUPPORT
+#define EPROTONOSUPPORT 43
+#endif
+#ifndef EAFNOSUPPORT
+#define EAFNOSUPPORT 47
+#endif
+#ifndef EADDRINUSE
+#define EADDRINUSE 48
+#endif
+#ifndef EADDRNOTAVAIL
+#define EADDRNOTAVAIL 49
+#endif
+#ifndef ENETDOWN
+#define ENETDOWN 50
+#endif
+#ifndef ENETUNREACH
+#define ENETUNREACH 51
+#endif
+#ifndef ECONNABORTED
+#define ECONNABORTED 53
+#endif
+#ifndef ECONNRESET
+#define ECONNRESET 54
+#endif
+#ifndef ENOBUFS
+#define ENOBUFS 55
+#endif
+#ifndef EISCONN
+#define EISCONN 56
+#endif
+#ifndef ENOTCONN
+#define ENOTCONN 57
+#endif
+#ifndef ECONNREFUSED
+#define ECONNREFUSED 61
+#endif
+#ifndef EHOSTUNREACH
+#define EHOSTUNREACH 65
+#endif
+#ifndef EALREADY
+#define EALREADY 37
+#endif
+#ifndef EINPROGRESS
+#define EINPROGRESS 36
+#endif
+#ifndef ECANCELED
+#define ECANCELED 85
+#endif
+#ifndef ENOTSUP
+#define ENOTSUP 45
+#endif
+#ifndef EWOULDBLOCK
+#define EWOULDBLOCK 35
+#endif
+#ifndef ENOLCK
+#define ENOLCK 77
+#endif
+#ifndef EIDRM
+#define EIDRM 82
+#endif
+#ifndef ENOLINK
+#define ENOLINK 91
+#endif
+#ifndef ETIME
+#define ETIME 60
+#endif
+#ifndef ENOSR
+#define ENOSR 55
+#endif
+#ifndef ENOSTR
+#define ENOSTR 19
+#endif
+#ifndef EMULTIHOP
+#define EMULTIHOP 90
+#endif
+#ifndef EOWNERDEAD
+#define EOWNERDEAD 96
+#endif
+#ifndef ENOTRECOVERABLE
+#define ENOTRECOVERABLE 95
+#endif
+#ifndef ESHUTDOWN
+#define ESHUTDOWN 58
+#endif
+#ifndef ETOOMANYREFS
+#define ETOOMANYREFS 59
+#endif
+#ifndef EHOSTDOWN
+#define EHOSTDOWN 64
+#endif
+#else
 #ifndef ENOTBLK
 #define ENOTBLK 15
 #endif
@@ -3080,7 +3884,9 @@ ssize_t getline(char **lp, size_t *cap, FILE *f)
 #ifndef EHOSTDOWN
 #define EHOSTDOWN 112
 #endif
+#endif
 /* ---- system call numbers [chamesle] ---- */
+#ifndef __FreeBSD__
 #ifndef SYS_read
 #define SYS_read 0
 #endif
@@ -3549,8 +4355,95 @@ ssize_t getline(char **lp, size_t *cap, FILE *f)
 #ifndef SYS_fchmodat2
 #define SYS_fchmodat2 452
 #endif
+#endif /* !__FreeBSD__ */
 /* ---- more of unistd, fcntl, sys/...: the thin system calls [chamesle] ---- */
 
+#ifdef __FreeBSD__
+#ifndef O_NONBLOCK
+#define O_NONBLOCK 04
+#endif
+#ifndef O_NOCTTY
+#define O_NOCTTY 0100000
+#endif
+#ifndef O_SYNC
+#define O_SYNC 0200
+#endif
+#ifndef O_DSYNC
+#define O_DSYNC 0100000000
+#endif
+#ifndef O_NOFOLLOW
+#define O_NOFOLLOW 0400
+#endif
+#ifndef O_DIRECTORY
+#define O_DIRECTORY 0400000
+#endif
+#ifndef O_NOATIME
+#define O_NOATIME 00
+#endif
+#ifndef O_LARGEFILE
+#define O_LARGEFILE 0
+#endif
+#ifndef O_ACCMODE
+#define O_ACCMODE 3
+#endif
+#define O_NDELAY O_NONBLOCK
+#define F_DUPFD 0
+#define F_GETFD 1
+#define F_SETFD 2
+#define F_GETFL 3
+#define F_SETFL 4
+#define F_GETLK 11
+#define F_SETLK 12
+#define F_SETLKW 13
+#define F_DUPFD_CLOEXEC 17
+#define FD_CLOEXEC 1
+#define F_RDLCK 1
+#define F_WRLCK 3
+#define F_UNLCK 2
+#define F_OK 0
+#define X_OK 1
+#define W_OK 2
+#define R_OK 4
+#define STDIN_FILENO 0
+#define STDOUT_FILENO 1
+#define STDERR_FILENO 2
+#define LOCK_SH 1
+#define LOCK_EX 2
+#define LOCK_NB 4
+#define LOCK_UN 8
+#define AT_EACCESS 0x100
+#define AT_SYMLINK_FOLLOW 0x400
+#ifndef AT_REMOVEDIR
+#define AT_REMOVEDIR 0x800
+#endif
+#ifndef AT_SYMLINK_NOFOLLOW
+#define AT_SYMLINK_NOFOLLOW 0x200
+#endif
+#define _SC_ARG_MAX 0
+#define _SC_CHILD_MAX 1
+#define _SC_CLK_TCK 2
+#define _SC_NGROUPS_MAX 3
+#define _SC_OPEN_MAX 4
+#define _SC_PAGESIZE 30
+#define _SC_PAGE_SIZE 30
+#define _SC_NPROCESSORS_CONF 83
+#define _SC_NPROCESSORS_ONLN 84
+#define _SC_PHYS_PAGES 85
+#define _SC_GETPW_R_SIZE_MAX 70
+#define _SC_GETGR_R_SIZE_MAX 69
+#define _SC_HOST_NAME_MAX 180
+#define _SC_LINE_MAX 43
+#define _POSIX_VERSION 200809L
+#define _POSIX_PATH_MAX 256
+#define NGROUPS_MAX 65536
+#define HOST_NAME_MAX 64
+#define LOGIN_NAME_MAX 256
+#define NAME_MAX 255
+#define PIPE_BUF 512
+#define IOV_MAX 1024
+#define SSIZE_MAX LONG_MAX
+#define CLOCKS_PER_SEC 1000000
+#else
 #ifndef O_NONBLOCK
 #define O_NONBLOCK 04000
 #endif
@@ -3635,6 +4528,7 @@ ssize_t getline(char **lp, size_t *cap, FILE *f)
 #define IOV_MAX 1024
 #define SSIZE_MAX LONG_MAX
 #define CLOCKS_PER_SEC 1000000
+#endif
 
 struct iovec { void *iov_base; size_t iov_len; };
 ssize_t readv(int fd, const struct iovec *v, int n)
@@ -3650,11 +4544,20 @@ ssize_t writev(int fd, const struct iovec *v, int n)
 { return fail(sys3(SYS_writev, fd, v, n)); }
 #endif
 
+#ifdef __FreeBSD__
+int dup3(int a, int b, int flags)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ if (a == b) { errno = EINVAL; return -1; } return fail(sys3(SYS_fcntl, a, flags & O_CLOEXEC ? 18 : 10, b)); }
+#endif  /* F_DUP2FD(_CLOEXEC) */
+#else
 int dup3(int a, int b, int flags)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { return fail(sys3(SYS_dup3, a, b, flags)); }
+#endif
 #endif
 int pipe2(int fd[2], int flags)
 #ifdef C_DECLS_ONLY
@@ -3752,11 +4655,20 @@ int setgroups(size_t n, const gid_t *l)
 #else
 { return fail(sys2(SYS_setgroups, n, l)); }
 #endif
+#ifdef __FreeBSD__
+pid_t gettid(void)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ long id = 0; sys1(SYS_thr_self, &id); return id; }
+#endif
+#else
 pid_t gettid(void)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { return sys0(SYS_gettid); }
+#endif
 #endif
 unsigned alarm(unsigned s)
 #ifdef C_DECLS_ONLY
@@ -3768,11 +4680,20 @@ unsigned alarm(unsigned s)
     return old.tv[0] + (old.tv[1] ? 1 : 0);
 }
 #endif
+#ifdef __FreeBSD__
+int pause(void)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ unsigned int m[4]; sys3(SYS_sigprocmask, 1, 0, m); return fail(sys1(SYS_sigsuspend, m)); }
+#endif
+#else
 int pause(void)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { return fail(sys0(SYS_pause)); }
+#endif
 #endif
 unsigned usleep(unsigned us)
 #ifdef C_DECLS_ONLY
@@ -3846,11 +4767,29 @@ ssize_t readlinkat(int dirfd, const char *p, char *buf, size_t n)
 #else
 { return fail(sys4(SYS_readlinkat, dirfd, p, buf, n)); }
 #endif
+#ifdef __FreeBSD__
+#ifdef __i386__
+int mknodat(int dirfd, const char *p, mode_t m, dev_t d)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ return fail(sys6(SYS_mknodat, dirfd, (long)p, m, (long)d, (long)(d >> 32), 0)); }
+#endif
+#else
 int mknodat(int dirfd, const char *p, mode_t m, dev_t d)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { return fail(sys4(SYS_mknodat, dirfd, p, m, d)); }
+#endif
+#endif
+#else
+int mknodat(int dirfd, const char *p, mode_t m, dev_t d)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ return fail(sys4(SYS_mknodat, dirfd, p, m, d)); }
+#endif
 #endif
 int mkfifoat(int dirfd, const char *p, mode_t m)
 #ifdef C_DECLS_ONLY
@@ -3909,17 +4848,68 @@ int posix_fadvise(int fd, off_t o, off_t l, int a)
 #else
 { (void)fd; (void)o; (void)l; (void)a; return 0; }
 #endif
+#ifdef __FreeBSD__
+#ifdef __i386__
+int posix_fallocate(int fd, off_t o, off_t l)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ return sys6(SYS_posix_fallocate, fd, (long)o, (long)(o >> 32), (long)l, (long)(l >> 32), 0); }
+#endif
+#else
+int posix_fallocate(int fd, off_t o, off_t l)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ return sys3(SYS_posix_fallocate, fd, o, l); }
+#endif   /* returns the errno itself */
+#endif
+#else
 int posix_fallocate(int fd, off_t o, off_t l)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { return fail(sys4(285, fd, 0, o, l)) < 0 ? errno : 0; }
 #endif
+#endif
+#ifdef __FreeBSD__
+/* sendfile only does sockets */
+ssize_t sendfile(int out, int in, off_t *off, size_t n)
+#ifdef C_DECLS_ONLY
+;
+#else
+{
+    char buf[65536];
+    off_t pos = off ? *off : 0;
+    ssize_t r = 0, w, done = 0;
+    size_t want;
+
+    while ((size_t)done < n) {
+        want = n - done < sizeof buf ? n - done : sizeof buf;
+        r = off ? pread(in, buf, want, pos) : read(in, buf, want);
+        if (r <= 0)
+            break;
+        for (w = 0; w < r; ) {
+            ssize_t k = write(out, buf + w, r - w);
+            if (k < 0)
+                return done ? done : -1;
+            w += k;
+        }
+        pos += r;
+        done += r;
+    }
+    if (off)
+        *off = pos;
+    return done ? done : r;
+}
+#endif
+#else
 ssize_t sendfile(int out, int in, off_t *off, size_t n)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { return fail(sys4(SYS_sendfile, out, in, off, n)); }
+#endif
 #endif
 ssize_t copy_file_range(int in, off_t *io, int out, off_t *oo, size_t n, unsigned flags)
 #ifdef C_DECLS_ONLY
@@ -3964,6 +4954,18 @@ char *ttyname(int fd)
 #else
 {
     static char buf[64];
+#ifdef __FreeBSD__
+    /* FIODGNAME: no /dev/ prefix */
+    struct { int len; void *buf; } a = { sizeof buf - 6, buf + 5 };
+#ifdef __i386__
+    if (ioctl(fd, 0x80086678, &a) < 0) return NULL;
+#else
+    if (ioctl(fd, 0x80106678, &a) < 0) return NULL;
+#endif
+    memcpy(buf, "/dev/", 5);
+    buf[sizeof buf - 1] = 0;
+    return buf;
+#else
     char p[32];
     ssize_t n;
     snprintf(p, sizeof p, "/proc/self/fd/%d", fd);
@@ -3971,6 +4973,7 @@ char *ttyname(int fd)
     if (n < 0) return NULL;
     buf[n] = 0;
     return buf;
+#endif
 }
 #endif
 int ttyname_r(int fd, char *buf, size_t n)
@@ -3985,23 +4988,50 @@ char *ctermid(char *s)
 #else
 { static char d[] = "/dev/tty"; if (!s) return d; strcpy(s, d); return s; }
 #endif
+#ifdef __FreeBSD__
+pid_t tcgetpgrp(int fd)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ int p; if (ioctl(fd, 0x40047477 /* TIOCGPGRP */, &p) < 0) return -1; return p; }
+#endif
+#else
 pid_t tcgetpgrp(int fd)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { int p; if (ioctl(fd, 0x540F, &p) < 0) return -1; return p; }
 #endif
+#endif
+#ifdef __FreeBSD__
+int tcsetpgrp(int fd, pid_t p)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ return ioctl(fd, 0x80047476 /* TIOCSPGRP */, &p); }
+#endif
+#else
 int tcsetpgrp(int fd, pid_t p)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { return ioctl(fd, 0x5410, &p); }
 #endif
+#endif
+#ifdef __FreeBSD__
+pid_t tcgetsid(int fd)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ int p; if (ioctl(fd, 0x40047463 /* TIOCGSID */, &p) < 0) return -1; return p; }
+#endif
+#else
 pid_t tcgetsid(int fd)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { int p; if (ioctl(fd, 0x5429, &p) < 0) return -1; return p; }
+#endif
 #endif
 long pathconf(const char *p, int name)
 #ifdef C_DECLS_ONLY
@@ -4151,16 +5181,26 @@ int pclose(FILE *f)
 #endif
 
 /* wait */
+#ifdef __FreeBSD__
+#define WNOHANG 1
+#define WUNTRACED 2
+#define WCONTINUED 4
+#else
 #define WNOHANG 1
 #define WUNTRACED 2
 #define WCONTINUED 8
+#endif
 #define WEXITSTATUS(s) (((s) >> 8) & 0xff)
 #define WTERMSIG(s) ((s) & 0x7f)
 #define WSTOPSIG(s) WEXITSTATUS(s)
 #define WIFEXITED(s) (!WTERMSIG(s))
 #define WIFSIGNALED(s) ((signed char)(((s) & 0x7f) + 1) >> 1 > 0)
 #define WIFSTOPPED(s) (((s) & 0xff) == 0x7f)
+#ifdef __FreeBSD__
+#define WIFCONTINUED(s) ((s) == 0x13)
+#else
 #define WIFCONTINUED(s) ((s) == 0xffff)
+#endif
 #define WCOREDUMP(s) ((s) & 0x80)
 struct rusage { struct timeval ru_utime, ru_stime; long ru_maxrss, ru_ixrss, ru_idrss, ru_isrss, ru_minflt, ru_majflt, ru_nswap, ru_inblock, ru_oublock, ru_msgsnd, ru_msgrcv, ru_nsignals, ru_nvcsw, ru_nivcsw; };
 #define RUSAGE_SELF 0
@@ -4183,8 +5223,23 @@ int getrusage(int who, struct rusage *ru)
 #else
 { return fail(sys2(SYS_getrusage, who, ru)); }
 #endif
+#ifdef __FreeBSD__
+typedef long long rlim_t;      /* 64-bit on i386 too */
+struct rlimit { rlim_t rlim_cur, rlim_max; };
+#else
 struct rlimit { unsigned long rlim_cur, rlim_max; };
 typedef unsigned long rlim_t;
+#endif
+#ifdef __FreeBSD__
+#define RLIM_INFINITY 0x7fffffffffffffffLL
+#define RLIMIT_CPU 0
+#define RLIMIT_FSIZE 1
+#define RLIMIT_DATA 2
+#define RLIMIT_STACK 3
+#define RLIMIT_CORE 4
+#define RLIMIT_NOFILE 8
+#define RLIMIT_AS 10
+#else
 #define RLIM_INFINITY (~0UL)
 #define RLIMIT_CPU 0
 #define RLIMIT_FSIZE 1
@@ -4193,6 +5248,7 @@ typedef unsigned long rlim_t;
 #define RLIMIT_CORE 4
 #define RLIMIT_NOFILE 7
 #define RLIMIT_AS 9
+#endif
 int getrlimit(int r, struct rlimit *l)
 #ifdef C_DECLS_ONLY
 ;
@@ -4206,11 +5262,34 @@ int setrlimit(int r, const struct rlimit *l)
 { return fail(sys2(SYS_setrlimit, r, l)); }
 #endif
 struct tms { long tms_utime, tms_stime, tms_cutime, tms_cstime; };
+#ifdef __FreeBSD__
+/* getrusage, in hundredths; clock is uptime */
+clock_t times(struct tms *t)
+#ifdef C_DECLS_ONLY
+;
+#else
+{
+    long ru[40], ts[2];
+
+    if (t) {
+        if (fail(sys2(SYS_getrusage, 0, ru)) < 0) return -1;
+        t->tms_utime = ru[0] * 100 + ru[1] / 10000;
+        t->tms_stime = ru[2] * 100 + ru[3] / 10000;
+        if (fail(sys2(SYS_getrusage, -1, ru)) < 0) return -1;
+        t->tms_cutime = ru[0] * 100 + ru[1] / 10000;
+        t->tms_cstime = ru[2] * 100 + ru[3] / 10000;
+    }
+    sys2(SYS_clock_gettime, 5 /* CLOCK_UPTIME */, ts);
+    return ts[0] * 100 + ts[1] / 10000000;
+}
+#endif
+#else
 clock_t times(struct tms *t)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { return fail(sys1(SYS_times, t)); }
+#endif
 #endif
 clock_t clock(void)
 #ifdef C_DECLS_ONLY
@@ -4219,23 +5298,83 @@ clock_t clock(void)
 { struct timespec t; if (clock_gettime(2, &t) < 0) return -1; return t.tv_sec * 1000000L + t.tv_nsec / 1000; }
 #endif
 struct sysinfo { long uptime; unsigned long loads[3], totalram, freeram, sharedram, bufferram, totalswap, freeswap; unsigned short procs, pad; unsigned long totalhigh, freehigh; unsigned mem_unit; char f[4]; };
+#ifdef __FreeBSD__
+int sysinfo(struct sysinfo *s)
+#ifdef C_DECLS_ONLY
+;
+#else
+{
+    static const int phys[2] = { 6, 5 }, load[2] = { 2, 2 };
+    struct { unsigned int ld[3]; long fscale; } la;
+    unsigned long mem = 0;
+    unsigned int pages = 0;
+    long ts[2];
+    size_t n;
+    int i;
+
+    memset(s, 0, sizeof *s);
+    sys2(SYS_clock_gettime, 5 /* CLOCK_UPTIME */, ts);
+    s->uptime = ts[0];
+    n = sizeof mem;
+    sys6(SYS___sysctl, (long)phys, 2, (long)&mem, (long)&n, 0, 0);
+    s->totalram = mem;
+    n = sizeof pages;
+    sys6(SYS___sysctlbyname, (long)"vm.stats.vm.v_free_count", 24, (long)&pages, (long)&n, 0, 0);
+    s->freeram = (unsigned long)pages * 4096;
+    n = sizeof la;
+    if (sys6(SYS___sysctl, (long)load, 2, (long)&la, (long)&n, 0, 0) == 0 && la.fscale)
+        for (i = 0; i < 3; i++) s->loads[i] = (unsigned long)la.ld[i] * 65536 / la.fscale;
+    s->mem_unit = 1;
+    return 0;
+}
+#endif
+#else
 int sysinfo(struct sysinfo *s)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { return fail(sys1(SYS_sysinfo, s)); }
 #endif
+#endif
+#ifdef __FreeBSD__
+int get_nprocs(void)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ static const int mib[2] = { 6, 3 }; int n = 1; size_t len = sizeof n; sys6(SYS___sysctl, (long)mib, 2, (long)&n, (long)&len, 0, 0); return n > 0 ? n : 1; }
+#endif  /* hw.ncpu */
+#else
 int get_nprocs(void)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { unsigned long m[16]; long r = sys3(SYS_sched_getaffinity, 0, sizeof m, m); int i, n = 0; if (r < 0) return 1; for (i = 0; i < 16; i++) n += __builtin_popcountl(m[i]); return n ? n : 1; }
 #endif
+#endif
+#ifdef __FreeBSD__
+/* procctl: only PR_SET_CHILD_SUBREAPER */
+int prctl(int op, unsigned long a, unsigned long b, unsigned long c, unsigned long d)
+#ifdef C_DECLS_ONLY
+;
+#else
+{
+    long pid = sys0(SYS_getpid);
+
+    if (op != 36) { errno = EINVAL; return -1; }
+#ifdef __i386__
+    return fail(sys6(SYS_procctl, 0 /* P_PID */, pid, 0, a ? 2 : 3, 0, 0));
+#else
+    return fail(sys4(SYS_procctl, 0 /* P_PID */, pid, a ? 2 : 3, 0));  /* PROC_REAP_ACQUIRE/RELEASE */
+#endif
+}
+#endif
+#else
 int prctl(int op, unsigned long a, unsigned long b, unsigned long c, unsigned long d)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { return fail(sys6(SYS_prctl, op, a, b, c, d, 0)); }
+#endif
 #endif
 
 /* memory */
@@ -4244,12 +5383,32 @@ int prctl(int op, unsigned long a, unsigned long b, unsigned long c, unsigned lo
 #define MAP_PRIVATE 2
 #endif
 #ifndef MAP_ANONYMOUS
+#ifdef __FreeBSD__
+#define MAP_FIXED 0x10
+#define MAP_ANONYMOUS 0x1000
+#define MAP_ANON MAP_ANONYMOUS
+#define MAP_NORESERVE 0x0
+#define MAP_POPULATE 0x40000
+#else
 #define MAP_FIXED 0x10
 #define MAP_ANONYMOUS 0x20
 #define MAP_ANON MAP_ANONYMOUS
 #define MAP_NORESERVE 0x4000
 #define MAP_POPULATE 0x8000
 #endif
+#endif
+#ifdef __FreeBSD__
+#define MAP_FAILED ((void *)-1)
+#define PROT_NONE 0
+#define MS_ASYNC 1
+#define MS_INVALIDATE 2
+#define MS_SYNC 0
+#define MADV_NORMAL 0
+#define MADV_RANDOM 1
+#define MADV_SEQUENTIAL 2
+#define MADV_WILLNEED 3
+#define MADV_DONTNEED 4
+#else
 #define MAP_FAILED ((void *)-1)
 #define PROT_NONE 0
 #define MS_ASYNC 1
@@ -4260,12 +5419,15 @@ int prctl(int op, unsigned long a, unsigned long b, unsigned long c, unsigned lo
 #define MADV_SEQUENTIAL 2
 #define MADV_WILLNEED 3
 #define MADV_DONTNEED 4
+#endif
 void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off)
 #ifdef C_DECLS_ONLY
 ;
 #else
 {
-#ifdef __i386__
+#if defined(__FreeBSD__) && defined(__i386__)
+    long r = sys8(SYS_mmap, (long)addr, len, prot, flags, fd, (long)off, (long)(off >> 32), 0);
+#elif defined(__i386__)
     long r = sys6(SYS_mmap, (long)addr, len, prot, flags, fd, (long)(off >> 12));  /* mmap2 counts in pages */
 #else
     long r = sys6(SYS_mmap, (long)addr, len, prot, flags, fd, off);
@@ -4312,12 +5474,36 @@ int munlock(const void *a, size_t n)
 #endif
 
 /* the ioctl / termios corner */
+#ifdef __FreeBSD__
+#define TIOCGWINSZ 0x40087468
+#define TIOCSWINSZ 0x80087467
+#define FIONREAD 0x4004667f
+#define FIONBIO 0x8004667e
+#define TIOCSCTTY 0x20007461
+#else
 #define TIOCGWINSZ 0x5413
 #define TIOCSWINSZ 0x5414
 #define FIONREAD 0x541B
 #define FIONBIO 0x5421
 #define TIOCSCTTY 0x540E
+#endif
 struct winsize { unsigned short ws_row, ws_col, ws_xpixel, ws_ypixel; };
+#ifdef __FreeBSD__
+#define B0 0
+#define B9600 022600
+#define B19200 045400
+#define B38400 0113000
+#define B57600 0160400
+#define B115200 0341000
+#define TCSANOW 0
+#define TCSADRAIN 1
+#define TCSAFLUSH 2
+#define TCIFLUSH 0
+#define TCOFLUSH 1
+#define TCIOFLUSH 2
+#define TCOOFF 0
+#define TCOON 1
+#else
 #define B0 0
 #define B9600 015
 #define B19200 016
@@ -4332,9 +5518,47 @@ struct winsize { unsigned short ws_row, ws_col, ws_xpixel, ws_ypixel; };
 #define TCIOFLUSH 2
 #define TCOOFF 0
 #define TCOON 1
+#endif
 typedef unsigned int speed_t;
 typedef unsigned char cc_t;
 typedef unsigned int tcflag_t;
+#ifdef __FreeBSD__
+#define VINTR 8
+#define VQUIT 9
+#define VERASE 3
+#define VKILL 5
+#define VEOF 0
+#define VTIME 17
+#define VMIN 16
+#define VSTART 12
+#define VSTOP 13
+#define VSUSP 10
+#define NCCS 20
+#define IGNBRK 1
+#define BRKINT 2
+#define IGNPAR 4
+#define PARMRK 8
+#define INPCK 16
+#define ISTRIP 32
+#define INLCR 64
+#define IGNCR 128
+#define ECHONL 020
+#define IXON 01000
+#define IXANY 04000
+#define IXOFF 02000
+#define CSIZE 01400
+#define CS5 0
+#define CS6 0400
+#define CS7 01000
+#define CS8 01400
+#define CSTOPB 02000
+#define CREAD 04000
+#define PARENB 010000
+#define PARODD 020000
+#define HUPCL 040000
+#define CLOCAL 0100000
+#define CBAUD 010017
+#else
 #define VINTR 0
 #define VQUIT 1
 #define VERASE 2
@@ -4370,59 +5594,141 @@ typedef unsigned int tcflag_t;
 #define HUPCL 02000
 #define CLOCAL 04000
 #define CBAUD 010017
+#endif
+#ifdef __FreeBSD__
+int tcflush(int fd, int q)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ int f = q + 1; return ioctl(fd, 0x80047410 /* TIOCFLUSH */, &f); }
+#endif  /* FREAD, FWRITE or both */
+#else
 int tcflush(int fd, int q)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { return ioctl(fd, 0x540B, (void *)(long)q); }
 #endif
+#endif
+#ifdef __FreeBSD__
+int tcdrain(int fd)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ return ioctl(fd, 0x2000745e /* TIOCDRAIN */, 0); }
+#endif
+#else
 int tcdrain(int fd)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { return ioctl(fd, 0x5409, (void *)1L); }
 #endif
+#endif
+#ifdef __FreeBSD__
+int tcflow(int fd, int a)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ return a == 0 ? ioctl(fd, 0x2000746f, 0) : a == 1 ? ioctl(fd, 0x2000746e, 0) : 0; }
+#endif  /* TIOCSTOP, TIOCSTART */
+#else
 int tcflow(int fd, int a)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { return ioctl(fd, 0x540A, (void *)(long)a); }
 #endif
+#endif
+#ifdef __FreeBSD__
+int tcsendbreak(int fd, int d)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ struct timespec q = { 0, 250000000 }; (void)d; if (ioctl(fd, 0x2000747b, 0) < 0) return -1; nanosleep(&q, 0); return ioctl(fd, 0x2000747a, 0); }
+#endif
+#else
 int tcsendbreak(int fd, int d)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { (void)d; return ioctl(fd, 0x5409, (void *)0L); }
 #endif
+#endif
+#ifdef __FreeBSD__
+speed_t cfgetospeed(const struct termios *t)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ return t->c_ospeed; }
+#endif
+#else
 speed_t cfgetospeed(const struct termios *t)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { return t->c_cflag & CBAUD; }
 #endif
+#endif
+#ifdef __FreeBSD__
+speed_t cfgetispeed(const struct termios *t)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ return t->c_ispeed; }
+#endif
+#else
 speed_t cfgetispeed(const struct termios *t)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { return t->c_cflag & CBAUD; }
 #endif
+#endif
+#ifdef __FreeBSD__
+int cfsetospeed(struct termios *t, speed_t s)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ t->c_ospeed = s; return 0; }
+#endif
+#else
 int cfsetospeed(struct termios *t, speed_t s)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { t->c_cflag = (t->c_cflag & ~CBAUD) | s; return 0; }
 #endif
+#endif
+#ifdef __FreeBSD__
+int cfsetispeed(struct termios *t, speed_t s)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ t->c_ispeed = s; return 0; }
+#endif
+#else
 int cfsetispeed(struct termios *t, speed_t s)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { (void)t; (void)s; return 0; }
 #endif
+#endif
+#ifdef __FreeBSD__
+int cfsetspeed(struct termios *t, speed_t s)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ t->c_ispeed = t->c_ospeed = s; return 0; }
+#endif
+#else
 int cfsetspeed(struct termios *t, speed_t s)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { return cfsetospeed(t, s); }
+#endif
 #endif
 void cfmakeraw(struct termios *t)
 #ifdef C_DECLS_ONLY
@@ -4437,11 +5743,20 @@ void cfmakeraw(struct termios *t)
     t->c_cc[VMIN] = 1; t->c_cc[VTIME] = 0;
 }
 #endif
+#ifdef __FreeBSD__
+int posix_openpt(int flags)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ return fail(sys1(SYS_posix_openpt, flags)); }
+#endif
+#else
 int posix_openpt(int flags)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { return open("/dev/ptmx", flags); }
+#endif
 #endif
 int grantpt(int fd)
 #ifdef C_DECLS_ONLY
@@ -4449,12 +5764,38 @@ int grantpt(int fd)
 #else
 { (void)fd; return 0; }
 #endif
+#ifdef __FreeBSD__
+int unlockpt(int fd)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ (void)fd; return 0; }
+#endif
+#else
 int unlockpt(int fd)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { int z = 0; return ioctl(fd, 0x40045431, &z); }
 #endif
+#endif
+#ifdef __FreeBSD__
+char *ptsname(int fd)
+#ifdef C_DECLS_ONLY
+;
+#else
+{
+    static char buf[32] = "/dev/";      /* pts/N */
+    struct { int len; void *buf; } a = { sizeof buf - 6, buf + 5 };
+#ifdef __i386__
+    if (ioctl(fd, 0x80086678 /* FIODGNAME */, &a) < 0) return NULL;
+#else
+    if (ioctl(fd, 0x80106678 /* FIODGNAME */, &a) < 0) return NULL;
+#endif
+    return buf;
+}
+#endif
+#else
 char *ptsname(int fd)
 #ifdef C_DECLS_ONLY
 ;
@@ -4466,6 +5807,7 @@ char *ptsname(int fd)
     snprintf(buf, sizeof buf, "/dev/pts/%d", n);
     return buf;
 }
+#endif
 #endif
 
 /* getopt */
@@ -4479,6 +5821,16 @@ extern int optind;
 #else
 int optind = 1, opterr = 1, optopt;
 #endif
+#ifdef __FreeBSD__
+#ifdef C_DECLS_ONLY
+extern int optreset;
+#else
+int optreset;
+#endif
+#define C_OPTRESET() (optreset ? (optreset = 0, c_optpos = 0) : 0)
+#else
+#define C_OPTRESET() 0
+#endif
 #ifndef C_DECLS_ONLY
 static int c_optpos;
 #endif
@@ -4491,6 +5843,7 @@ int getopt(int argc, char *const argv[], const char *shorts)
     char *a;
     int c;
     if (optind == 0) { optind = 1; c_optpos = 0; }
+    C_OPTRESET();
     if (!c_optpos) {
         if (optind >= argc) return -1;
         a = argv[optind];
@@ -4533,6 +5886,7 @@ int getopt_long(int argc, char *const argv[], const char *shorts, const struct o
     size_t l;
     char *eq;
     if (optind == 0) { optind = 1; c_optpos = 0; }
+    C_OPTRESET();
     if (c_optpos || optind >= argc) return getopt(argc, argv, shorts);
     a = argv[optind];
     if (a[0] != '-' || a[1] != '-') return getopt(argc, argv, shorts);
@@ -5040,20 +6394,20 @@ __attribute__((noreturn)) void quick_exit(int code)
 #endif
 
 /* memory */
+/* over 16-aligned: a header block, size 1 and the real start */
 int posix_memalign(void **out, size_t align, size_t size)
 #ifdef C_DECLS_ONLY
 ;
 #else
 {
-    char *p;
+    char *p, *a;
     if (align < sizeof(void *) || (align & (align - 1))) return EINVAL;
-    p = malloc(size + align + sizeof(void *));
-    if (!p) return ENOMEM;
-    {
-        char *a = (char *)(((unsigned long)p + sizeof(void *) + align - 1) & ~(align - 1));
-        ((void **)a)[-1] = p;
-        *out = a;
-    }
+    if (align <= 16) return (*out = malloc(size)) ? 0 : ENOMEM;
+    if (size + align + 16 < size || !(p = malloc(size + align + 16))) return ENOMEM;
+    a = (char *)(((unsigned long)p + 16 + align - 1) & ~(unsigned long)(align - 1));
+    *(size_t *)(a - 16) = 1;
+    *(char **)(a - 8) = p;
+    *out = a;
     return 0;
 }
 #endif
@@ -5265,6 +6619,17 @@ int fputs_unlocked(const char *s, FILE *f)
 #endif
 
 /* time */
+#ifdef __FreeBSD__
+#define CLOCK_REALTIME 0
+#define CLOCK_MONOTONIC 4
+#define CLOCK_PROCESS_CPUTIME_ID 15
+#define CLOCK_THREAD_CPUTIME_ID 14
+#define CLOCK_MONOTONIC_RAW 4
+#define CLOCK_REALTIME_COARSE 10
+#define CLOCK_MONOTONIC_COARSE 12
+#define CLOCK_BOOTTIME 4
+#define TIMER_ABSTIME 1
+#else
 #define CLOCK_REALTIME 0
 #define CLOCK_MONOTONIC 1
 #define CLOCK_PROCESS_CPUTIME_ID 2
@@ -5274,6 +6639,7 @@ int fputs_unlocked(const char *s, FILE *f)
 #define CLOCK_MONOTONIC_COARSE 6
 #define CLOCK_BOOTTIME 7
 #define TIMER_ABSTIME 1
+#endif
 #ifdef C_DECLS_ONLY
 extern long timezone;
 #else
@@ -5341,17 +6707,35 @@ char *ctime(const time_t *t)
 #else
 { static char buf[32]; return ctime_r(t, buf); }
 #endif
+#ifdef __FreeBSD__
+int clock_settime(int clk, const struct timespec *t)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ return fail(sys2(SYS_clock_settime, clk, t)); }
+#endif
+#else
 int clock_settime(int clk, const struct timespec *t)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { return fail(sys2(227, clk, t)); }
 #endif
+#endif
+#ifdef __FreeBSD__
+int settimeofday(const struct timeval *tv, const void *tz)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ return fail(sys2(SYS_settimeofday, tv, tz)); }
+#endif
+#else
 int settimeofday(const struct timeval *tv, const void *tz)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { return fail(sys2(164, tv, tz)); }
+#endif
 #endif
 int timespec_get(struct timespec *t, int base)
 #ifdef C_DECLS_ONLY
@@ -5432,6 +6816,134 @@ char *strptime(const char *s, const char *fmt, struct tm *tm)
 }
 #endif
 /* ---- signals the POSIX way [chamesle] ---- */
+#ifdef __FreeBSD__
+#ifdef __FreeBSD__
+#define SIGILL 4
+#define SIGTRAP 5
+#define SIGABRT 6
+#define SIGIOT 6
+#define SIGEMT 7
+#define SIGFPE 8
+#define SIGBUS 10
+#define SIGSEGV 11
+#define SIGSYS 12
+#define SIGPIPE 13
+#define SIGALRM 14
+#define SIGURG 16
+#define SIGSTOP 17
+#define SIGTSTP 18
+#define SIGCONT 19
+#define SIGTTIN 21
+#define SIGTTOU 22
+#define SIGIO 23
+#define SIGPOLL 23
+#define SIGXCPU 24
+#define SIGXFSZ 25
+#define SIGVTALRM 26
+#define SIGPROF 27
+#define SIGWINCH 28
+#define SIGINFO 29
+#define SIGUSR1 30
+#define SIGUSR2 31
+#define SIGPWR 32       /* SIGTHR: nothing sends it to a program */
+#define SIGSTKFLT 33    /* SIGLIBRT: likewise */
+#define NSIG 32
+#define SA_ONSTACK 0x1
+#define SA_RESTART 0x2
+#define SA_RESETHAND 0x4
+#define SA_NOCLDSTOP 0x8
+#define SA_NODEFER 0x10
+#define SA_NOCLDWAIT 0x20
+#define SA_SIGINFO 0x40
+#define SIG_BLOCK 1
+#define SIG_UNBLOCK 2
+#define SIG_SETMASK 3
+#define C_SIGMAX 128
+#else
+#define SIGILL 4
+#define SIGTRAP 5
+#define SIGABRT 6
+#define SIGIOT 6
+#define SIGEMT 7
+#define SIGFPE 8
+#define SIGBUS 10
+#define SIGSEGV 11
+#define SIGSYS 12
+#define SIGPIPE 13
+#define SIGALRM 14
+#define SIGURG 16
+#define SIGSTOP 17
+#define SIGTSTP 18
+#define SIGCONT 19
+#define SIGTTIN 21
+#define SIGTTOU 22
+#define SIGIO 23
+#define SIGPOLL 23
+#define SIGXCPU 24
+#define SIGXFSZ 25
+#define SIGVTALRM 26
+#define SIGPROF 27
+#define SIGWINCH 28
+#define SIGINFO 29
+#define SIGUSR1 30
+#define SIGUSR2 31
+#define SIGPWR 32       /* SIGTHR: nothing sends it to a program */
+#define SIGSTKFLT 33    /* SIGLIBRT: likewise */
+#define NSIG 129
+#define SA_ONSTACK 0x1
+#define SA_RESTART 0x2
+#define SA_RESETHAND 0x4
+#define SA_NOCLDSTOP 0x8
+#define SA_NODEFER 0x10
+#define SA_NOCLDWAIT 0x20
+#define SA_SIGINFO 0x40
+#define SIG_BLOCK 1
+#define SIG_UNBLOCK 2
+#define SIG_SETMASK 3
+#define C_SIGMAX 128
+#endif
+#else
+#ifdef __FreeBSD__
+#define SIGILL 4
+#define SIGTRAP 5
+#define SIGABRT 6
+#define SIGIOT 6
+#define SIGBUS 7
+#define SIGFPE 8
+#define SIGUSR1 10
+#define SIGSEGV 11
+#define SIGUSR2 12
+#define SIGPIPE 13
+#define SIGALRM 14
+#define SIGSTKFLT 16
+#define SIGCONT 18
+#define SIGSTOP 19
+#define SIGTSTP 20
+#define SIGTTIN 21
+#define SIGTTOU 22
+#define SIGURG 23
+#define SIGXCPU 24
+#define SIGXFSZ 25
+#define SIGVTALRM 26
+#define SIGPROF 27
+#define SIGWINCH 28
+#define SIGIO 29
+#define SIGPOLL 29
+#define SIGPWR 30
+#define SIGSYS 31
+#define NSIG 32
+#define SA_NOCLDSTOP 1
+#define SA_NOCLDWAIT 2
+#define SA_SIGINFO 4
+#define SA_ONSTACK 0x08000000
+#define SA_RESTART 0x10000000
+#define SA_NODEFER 0x40000000
+#define SA_RESETHAND 0x80000000
+#define SIG_BLOCK 0
+#define SIG_UNBLOCK 1
+#define SIG_SETMASK 2
+#define C_SIGMAX 64
+#else
 #define SIGILL 4
 #define SIGTRAP 5
 #define SIGABRT 6
@@ -5470,8 +6982,27 @@ char *strptime(const char *s, const char *fmt, struct tm *tm)
 #define SIG_BLOCK 0
 #define SIG_UNBLOCK 1
 #define SIG_SETMASK 2
+#define C_SIGMAX 64
+#endif
+#endif
 typedef int sig_atomic_t;
+#ifdef __FreeBSD__
+typedef struct { unsigned long __bits[16 / sizeof(long)]; } sigset_t;     /* FreeBSD's 128 bits, its __uint32_t[4] */
+#else
 typedef struct { unsigned long __bits[16]; } sigset_t;
+#endif
+#ifdef __FreeBSD__
+typedef struct {
+    int si_signo, si_errno, si_code;
+    pid_t si_pid;
+    uid_t si_uid;
+    int si_status;
+    void *si_addr;
+    union { int sival_int; void *sival_ptr; } si_value;
+    long __spare1;
+    int __spare2[7];
+} siginfo_t;
+#else
 typedef struct {
     int si_signo, si_errno, si_code, __pad0;
     union {
@@ -5480,17 +7011,34 @@ typedef struct {
         char __pad[112];
     };
 } siginfo_t;
+#endif
+#ifdef __FreeBSD__
+struct sigaction {
+    union { sighandler_t sa_handler; void (*sa_sigaction)(int, siginfo_t *, void *); };
+    int sa_flags;
+    sigset_t sa_mask;
+};
+#else
 struct sigaction {
     union { sighandler_t sa_handler; void (*sa_sigaction)(int, siginfo_t *, void *); };
     sigset_t sa_mask;
     int sa_flags;
     void (*sa_restorer)(void);
 };
+#endif
+#ifdef __FreeBSD__
+typedef struct { void *ss_sp; size_t ss_size; int ss_flags; } stack_t;
+#define SS_ONSTACK 1
+#define SS_DISABLE 4
+#define MINSIGSTKSZ 2048
+#define SIGSTKSZ (MINSIGSTKSZ + 32768)
+#else
 typedef struct { void *ss_sp; int ss_flags; size_t ss_size; } stack_t;
 #define SS_ONSTACK 1
 #define SS_DISABLE 2
 #define MINSIGSTKSZ 2048
 #define SIGSTKSZ 8192
+#endif
 
 int sigemptyset(sigset_t *s)
 #ifdef C_DECLS_ONLY
@@ -5508,26 +7056,73 @@ int sigaddset(sigset_t *s, int n)
 #ifdef C_DECLS_ONLY
 ;
 #else
-{ if (n < 1 || n > 64) { errno = EINVAL; return -1; } s->__bits[(n - 1) / (8 * sizeof(long))] |= 1UL << (n - 1) % (8 * sizeof(long)); return 0; }
+{ if (n < 1 || n > C_SIGMAX) { errno = EINVAL; return -1; } s->__bits[(n - 1) / (8 * sizeof(long))] |= 1UL << (n - 1) % (8 * sizeof(long)); return 0; }
 #endif
 int sigdelset(sigset_t *s, int n)
 #ifdef C_DECLS_ONLY
 ;
 #else
-{ if (n < 1 || n > 64) { errno = EINVAL; return -1; } s->__bits[(n - 1) / (8 * sizeof(long))] &= ~(1UL << (n - 1) % (8 * sizeof(long))); return 0; }
+{ if (n < 1 || n > C_SIGMAX) { errno = EINVAL; return -1; } s->__bits[(n - 1) / (8 * sizeof(long))] &= ~(1UL << (n - 1) % (8 * sizeof(long))); return 0; }
 #endif
 int sigismember(const sigset_t *s, int n)
 #ifdef C_DECLS_ONLY
 ;
 #else
-{ if (n < 1 || n > 64) { errno = EINVAL; return -1; } return (s->__bits[(n - 1) / (8 * sizeof(long))] >> (n - 1) % (8 * sizeof(long))) & 1; }
+{ if (n < 1 || n > C_SIGMAX) { errno = EINVAL; return -1; } return (s->__bits[(n - 1) / (8 * sizeof(long))] >> (n - 1) % (8 * sizeof(long))) & 1; }
 #endif
 int sigisemptyset(const sigset_t *s)
 #ifdef C_DECLS_ONLY
 ;
 #else
-{ return !s->__bits[0] && !s->__bits[1]; }
+{ size_t i; for (i = 0; i < sizeof s->__bits / sizeof *s->__bits && i < 4; i++) if (s->__bits[i]) return 0; return 1; }
 #endif
+#ifdef __FreeBSD__
+int sigaction(int n, const struct sigaction *act, struct sigaction *old)
+#ifdef C_DECLS_ONLY
+;
+#else
+{
+    struct c_sigaction k, ko;
+
+    if (act) {
+        k.handler = act->sa_handler;
+        k.flags = act->sa_flags;
+        memcpy(k.mask, act->sa_mask.__bits, sizeof k.mask);
+    }
+    if (fail(sys3(SYS_sigaction, n, act ? &k : NULL, old ? &ko : NULL)) < 0) return -1;
+    if (old) {
+        memset(old, 0, sizeof *old);
+        old->sa_handler = ko.handler;
+        old->sa_flags = ko.flags;
+        memcpy(old->sa_mask.__bits, ko.mask, sizeof ko.mask);
+    }
+    return 0;
+}
+#endif
+int sigprocmask(int how, const sigset_t *set, sigset_t *old)
+#ifdef C_DECLS_ONLY
+;
+#else
+{
+    unsigned int o[4] = { 0 };
+    if (fail(sys3(SYS_sigprocmask, how, set ? set->__bits : NULL, old ? o : NULL)) < 0) return -1;
+    if (old) { memset(old, 0, sizeof *old); memcpy(old->__bits, o, sizeof o); }
+    return 0;
+}
+#endif
+int sigpending(sigset_t *s)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ memset(s, 0, sizeof *s); return fail(sys1(SYS_sigpending, s->__bits)); }
+#endif
+int sigsuspend(const sigset_t *s)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ return fail(sys1(SYS_sigsuspend, s->__bits)); }
+#endif
+#else
 int sigaction(int n, const struct sigaction *act, struct sigaction *old)
 #ifdef C_DECLS_ONLY
 ;
@@ -5554,12 +7149,6 @@ int sigprocmask(int how, const sigset_t *set, sigset_t *old)
     return 0;
 }
 #endif
-int pthread_sigmask(int how, const sigset_t *set, sigset_t *old)
-#ifdef C_DECLS_ONLY
-;
-#else
-{ return sigprocmask(how, set, old) < 0 ? errno : 0; }
-#endif
 int sigpending(sigset_t *s)
 #ifdef C_DECLS_ONLY
 ;
@@ -5572,17 +7161,33 @@ int sigsuspend(const sigset_t *s)
 #else
 { return fail(sys2(SYS_rt_sigsuspend, s->__bits, 8)); }
 #endif
+#endif /* __FreeBSD__ */
+int pthread_sigmask(int how, const sigset_t *set, sigset_t *old)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ return sigprocmask(how, set, old) < 0 ? errno : 0; }
+#endif
 int sigaltstack(const stack_t *ss, stack_t *old)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { return fail(sys2(SYS_sigaltstack, ss, old)); }
 #endif
+#ifdef __FreeBSD__
+int raise(int sig)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ long id; sys1(SYS_thr_self, &id); return fail(sys2(SYS_thr_kill, id, sig)); }
+#endif
+#else
 int raise(int sig)
 #ifdef C_DECLS_ONLY
 ;
 #else
 { return fail(sys3(SYS_tgkill, getpid(), gettid(), sig)); }
+#endif
 #endif
 int killpg(int pg, int sig)
 #ifdef C_DECLS_ONLY
@@ -7013,6 +8618,53 @@ void endgrent(void)
 { }
 #endif
 /* ---- sockets, poll, select, name lookup [chamesle] ---- */
+#ifdef __FreeBSD__
+#define AF_UNSPEC 0
+#define AF_UNIX 1
+#define AF_LOCAL 1
+#define AF_INET 2
+#define AF_INET6 28
+#define PF_UNSPEC 0
+#define PF_UNIX 1
+#define PF_INET 2
+#define PF_INET6 28
+#define SOCK_STREAM 1
+#define SOCK_DGRAM 2
+#define SOCK_RAW 3
+#define SOCK_NONBLOCK 04000000000
+#define SOCK_CLOEXEC 02000000000
+#define SOL_SOCKET 65535
+#define SO_DEBUG 1
+#define SO_REUSEADDR 4
+#define SO_TYPE 4104
+#define SO_ERROR 4103
+#define SO_BROADCAST 32
+#define SO_SNDBUF 4097
+#define SO_RCVBUF 4098
+#define SO_KEEPALIVE 8
+#define SO_LINGER 128
+#define SO_REUSEPORT 512
+#define SO_RCVTIMEO 4102
+#define SO_SNDTIMEO 4101
+#define SOMAXCONN 128
+#define MSG_PEEK 2
+#define MSG_DONTWAIT 0x80
+#define MSG_NOSIGNAL 0x20000
+#define MSG_WAITALL 0x40
+#define SHUT_RD 0
+#define SHUT_WR 1
+#define SHUT_RDWR 2
+#define IPPROTO_IP 0
+#define IPPROTO_TCP 6
+#define IPPROTO_UDP 17
+#define IPPROTO_IPV6 41
+#define TCP_NODELAY 1
+#define IPV6_V6ONLY 27
+#define INADDR_ANY ((in_addr_t)0)
+#define INADDR_LOOPBACK ((in_addr_t)0x7f000001)
+#define INET_ADDRSTRLEN 16
+#define INET6_ADDRSTRLEN 46
+#else
 #define AF_UNSPEC 0
 #define AF_UNIX 1
 #define AF_LOCAL 1
@@ -7058,19 +8710,31 @@ void endgrent(void)
 #define INADDR_LOOPBACK ((in_addr_t)0x7f000001)
 #define INET_ADDRSTRLEN 16
 #define INET6_ADDRSTRLEN 46
+#endif
 typedef unsigned socklen_t;
-typedef unsigned short sa_family_t;
 typedef unsigned short in_port_t;
 typedef unsigned in_addr_t;
-struct sockaddr { sa_family_t sa_family; char sa_data[14]; };
-struct sockaddr_storage { sa_family_t ss_family; char pad[126]; unsigned long align; };
 struct in_addr { in_addr_t s_addr; };
 struct in6_addr { unsigned char s6_addr[16]; };
+#ifdef __FreeBSD__
+/* sa_len comes from addrlen */
+typedef unsigned char sa_family_t;
+struct sockaddr { unsigned char sa_len; sa_family_t sa_family; char sa_data[14]; };
+struct sockaddr_storage { unsigned char ss_len; sa_family_t ss_family; char pad[6]; long long align; char pad2[112]; };
+struct sockaddr_in { unsigned char sin_len; sa_family_t sin_family; in_port_t sin_port; struct in_addr sin_addr; unsigned char sin_zero[8]; };
+struct sockaddr_in6 { unsigned char sin6_len; sa_family_t sin6_family; in_port_t sin6_port; unsigned sin6_flowinfo; struct in6_addr sin6_addr; unsigned sin6_scope_id; };
+struct sockaddr_un { unsigned char sun_len; sa_family_t sun_family; char sun_path[104]; };
+struct msghdr { void *msg_name; socklen_t msg_namelen; struct iovec *msg_iov; int msg_iovlen; void *msg_control; socklen_t msg_controllen; int msg_flags; };
+#else
+typedef unsigned short sa_family_t;
+struct sockaddr { sa_family_t sa_family; char sa_data[14]; };
+struct sockaddr_storage { sa_family_t ss_family; char pad[126]; unsigned long align; };
 struct sockaddr_in { sa_family_t sin_family; in_port_t sin_port; struct in_addr sin_addr; unsigned char sin_zero[8]; };
 struct sockaddr_in6 { sa_family_t sin6_family; in_port_t sin6_port; unsigned sin6_flowinfo; struct in6_addr sin6_addr; unsigned sin6_scope_id; };
 struct sockaddr_un { sa_family_t sun_family; char sun_path[108]; };
-struct linger { int l_onoff, l_linger; };
 struct msghdr { void *msg_name; socklen_t msg_namelen; struct iovec *msg_iov; size_t msg_iovlen; void *msg_control; size_t msg_controllen; int msg_flags; };
+#endif
+struct linger { int l_onoff, l_linger; };
 #ifndef C_DECLS_ONLY
 static const struct in6_addr in6addr_any = { { 0 } };
 #endif
@@ -7270,6 +8934,70 @@ int pselect(int n, fd_set *r, fd_set *w, fd_set *e, const struct timespec *t, co
 #define EPOLL_CTL_MOD 3
 #define EPOLL_CLOEXEC 02000000
 struct epoll_event { unsigned events; union { void *ptr; int fd; unsigned u32; unsigned long u64; } data; } __attribute__((packed));
+#ifdef __FreeBSD__
+/* epoll on kqueue, data in udata */
+struct kevent { unsigned long ident; short filter; unsigned short flags; unsigned int fflags; long long data; void *udata; unsigned long long ext[4]; };
+#define C_EVFILT_READ (-1)
+#define C_EVFILT_WRITE (-2)
+#ifndef C_DECLS_ONLY
+static int c_kev(int kq, int fd, int filter, int flags, void *udata)
+{
+    struct kevent k = { (unsigned long)fd, (short)filter, (unsigned short)flags, 0, 0, udata, { 0 } };
+    return fail(sys6(SYS_kevent, kq, (long)&k, 1, 0, 0, 0));
+}
+#endif
+int epoll_create1(int fl)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ int kq = fail(sys0(SYS_kqueue)); if (kq >= 0 && (fl & EPOLL_CLOEXEC)) sys3(SYS_fcntl, kq, 2, 1); return kq; }
+#endif
+int epoll_create(int n)
+#ifdef C_DECLS_ONLY
+;
+#else
+{ (void)n; return epoll_create1(0); }
+#endif
+int epoll_ctl(int ep, int op, int fd, struct epoll_event *ev)
+#ifdef C_DECLS_ONLY
+;
+#else
+{
+    void *u = ev ? ev->data.ptr : 0;
+    int in = ev && (ev->events & EPOLLIN), out = ev && (ev->events & EPOLLOUT);
+
+    if (op == EPOLL_CTL_DEL || op == EPOLL_CTL_MOD) {
+        c_kev(ep, fd, C_EVFILT_READ, 2 /* EV_DELETE */, 0);
+        c_kev(ep, fd, C_EVFILT_WRITE, 2, 0);
+        errno = 0;
+        if (op == EPOLL_CTL_DEL) return 0;
+    }
+    if (in && c_kev(ep, fd, C_EVFILT_READ, 1 /* EV_ADD */, u) < 0) return -1;
+    if (out && c_kev(ep, fd, C_EVFILT_WRITE, 1, u) < 0) return -1;
+    return 0;
+}
+#endif
+int epoll_wait(int ep, struct epoll_event *ev, int max, int ms)
+#ifdef C_DECLS_ONLY
+;
+#else
+{
+    struct kevent k[64];
+    long ts[2] = { ms / 1000, ms % 1000 * 1000000L };
+    int i, n;
+
+    if (max > 64) max = 64;
+    n = fail(sys6(SYS_kevent, ep, 0, 0, (long)k, max, ms < 0 ? 0 : (long)ts));
+    for (i = 0; i < n; i++) {
+        ev[i].events = k[i].filter == C_EVFILT_READ ? EPOLLIN : EPOLLOUT;
+        if (k[i].flags & 0x8000) ev[i].events |= EPOLLHUP;     /* EV_EOF */
+        if (k[i].flags & 0x4000) ev[i].events |= EPOLLERR;     /* EV_ERROR */
+        ev[i].data.ptr = k[i].udata;
+    }
+    return n;
+}
+#endif
+#else
 int epoll_create1(int fl)
 #ifdef C_DECLS_ONLY
 ;
@@ -7294,6 +9022,7 @@ int epoll_wait(int ep, struct epoll_event *ev, int max, int ms)
 #else
 { return fail(sys6(232, ep, (long)ev, max, ms, 0, 0)); }
 #endif
+#endif /* __FreeBSD__ */
 
 int inet_aton(const char *s, struct in_addr *a)
 #ifdef C_DECLS_ONLY
@@ -7390,6 +9119,33 @@ const char *inet_ntop(int af, const void *s, char *d, socklen_t n)
 /* names: /etc/hosts, then a plain UDP query to the first nameserver in /etc/resolv.conf */
 struct hostent { char *h_name, **h_aliases; int h_addrtype, h_length; char **h_addr_list; };
 #define h_addr h_addr_list[0]
+#ifdef __FreeBSD__
+struct addrinfo { int ai_flags, ai_family, ai_socktype, ai_protocol; socklen_t ai_addrlen; char *ai_canonname; struct sockaddr *ai_addr; struct addrinfo *ai_next; };
+struct servent { char *s_name, **s_aliases; int s_port; char *s_proto; };
+#define AI_PASSIVE 1
+#define AI_CANONNAME 2
+#define AI_NUMERICHOST 4
+#define AI_NUMERICSERV 8
+#define AI_ADDRCONFIG 0x400
+#define AI_V4MAPPED 0x800
+#define AI_ALL 0x100
+#define NI_NOFQDN 1
+#define NI_NUMERICHOST 2
+#define NI_NAMEREQD 4
+#define NI_NUMERICSERV 8
+#define NI_DGRAM 16
+#define NI_MAXHOST 1025
+#define NI_MAXSERV 32
+#define EAI_AGAIN 2
+#define EAI_BADFLAGS 3
+#define EAI_FAIL 4
+#define EAI_FAMILY 5
+#define EAI_MEMORY 6
+#define EAI_NONAME 8
+#define EAI_SERVICE 9
+#define EAI_SOCKTYPE 10
+#define EAI_SYSTEM 11
+#else
 struct addrinfo { int ai_flags, ai_family, ai_socktype, ai_protocol; socklen_t ai_addrlen; struct sockaddr *ai_addr; char *ai_canonname; struct addrinfo *ai_next; };
 struct servent { char *s_name, **s_aliases; int s_port; char *s_proto; };
 #define AI_PASSIVE 1
@@ -7414,6 +9170,7 @@ struct servent { char *s_name, **s_aliases; int s_port; char *s_proto; };
 #define EAI_SERVICE (-8)
 #define EAI_MEMORY (-10)
 #define EAI_SYSTEM (-11)
+#endif
 #define HOST_NOT_FOUND 1
 #ifdef C_DECLS_ONLY
 extern int h_errno;

@@ -251,6 +251,7 @@ long syscall(long n, ...)
     return fail(sys6(n, a, b, c, d, e, f));
 }
 #define SC(n, ...) return fail(sys6(n, __VA_ARGS__))
+#ifndef __FreeBSD__
 int adjtimex(void *t) { SC(159, (long)t, 0, 0, 0, 0, 0); }
 int capget(void *h, void *d) { SC(125, (long)h, (long)d, 0, 0, 0, 0); }
 int capset(void *h, const void *d) { SC(126, (long)h, (long)d, 0, 0, 0, 0); }
@@ -280,6 +281,7 @@ int swapon(const char *p, int f) { SC(167, (long)p, f, 0, 0, 0, 0); }
 int swapoff(const char *p) { SC(168, (long)p, 0, 0, 0, 0, 0); }
 int umount2(const char *p, int f) { SC(166, (long)p, f, 0, 0, 0, 0); }
 int sigtimedwait(const void *set, void *info, const struct timespec *t) { SC(128, (long)set, (long)info, (long)t, 8, 0, 0); }
+#endif
 long gethostid(void) { return 0; }
 
 /* sigsetjmp: c.h's setjmp, the mask not kept; a tail jump so the caller's frame is the one that returns twice */
@@ -288,6 +290,7 @@ __asm__(".text\n.global sigsetjmp\n.global __sigsetjmp\nsigsetjmp:\n__sigsetjmp:
 
 /* ---- statvfs, from statfs ---- */
 
+#ifndef __FreeBSD__
 struct statvfs { unsigned long f_bsize, f_frsize, f_blocks, f_bfree, f_bavail, f_files, f_ffree, f_favail, f_fsid, f_flag, f_namemax; unsigned f_type; int spare[5]; };
 static void to_vfs(const struct statfs *s, struct statvfs *v)
 {
@@ -297,6 +300,17 @@ static void to_vfs(const struct statfs *s, struct statvfs *v)
     v->f_files = s->f_files; v->f_ffree = s->f_ffree; v->f_favail = s->f_ffree;
     v->f_fsid = (unsigned)s->f_fsid[0]; v->f_flag = s->f_flags; v->f_namemax = s->f_namelen; v->f_type = s->f_type;
 }
+#else
+struct statvfs { unsigned long f_bavail, f_bfree, f_blocks, f_favail, f_ffree, f_files, f_bsize, f_flag, f_frsize, f_fsid, f_namemax; };
+static void to_vfs(const struct statfs *s, struct statvfs *v)
+{
+    memset(v, 0, sizeof *v);
+    v->f_bsize = s->f_iosize; v->f_frsize = s->f_bsize;
+    v->f_blocks = s->f_blocks; v->f_bfree = s->f_bfree; v->f_bavail = s->f_bavail;
+    v->f_files = s->f_files; v->f_ffree = s->f_ffree; v->f_favail = s->f_ffree;
+    v->f_fsid = (unsigned)s->f_fsid[0]; v->f_flag = (s->f_flags & 1 ? 1 : 0) | (s->f_flags & 8 ? 2 : 0); v->f_namemax = s->f_namelen;
+}
+#endif
 int statvfs(const char *p, struct statvfs *v) { struct statfs s; if (statfs(p, &s)) return -1; to_vfs(&s, v); return 0; }
 int fstatvfs(int fd, struct statvfs *v) { struct statfs s; if (fstatfs(fd, &s)) return -1; to_vfs(&s, v); return 0; }
 
@@ -389,7 +403,7 @@ struct passwd *getpwent(void)
         if (!*p || *p == '#') continue;
         pw_ent.pw_name = next_field(&p, ':'); pw_ent.pw_passwd = next_field(&p, ':');
         pw_ent.pw_uid = atoi(next_field(&p, ':')); pw_ent.pw_gid = atoi(next_field(&p, ':'));
-        pw_ent.pw_gecos = next_field(&p, ':'); pw_ent.pw_dir = next_field(&p, ':'); pw_ent.pw_shell = next_field(&p, ':');
+        pw_ent.pw_gecos = next_field(&p, ':'); pw_ent.pw_dir = next_field(&p, ':'); pw_ent.pw_shell = next_field(&p, ':'); C_PW_CLASS(&pw_ent);
         return &pw_ent;
     }
     return 0;
@@ -475,11 +489,15 @@ void vsyslog(int pri, const char *fmt, va_list ap)
 {
     char msg[1024];
     int n;
+#ifdef __FreeBSD__
+    struct sockaddr_un { unsigned char l, f; char p[104]; } a = { 106, 1, "/var/run/log" };
+#else
     struct sockaddr_un { unsigned short f; char p[108]; } a = { 1, "/dev/log" };
+#endif
     if (!(pri & 0x3f8)) pri |= log_fac;
     n = snprintf(msg, sizeof msg, "<%d>%s: ", pri, log_ident ? log_ident : (__progname ? __progname : "?"));
     vsnprintf(msg + n, sizeof msg - n, fmt, ap);
-    if (log_fd < 0) log_fd = socket(1, 2 | 02000000, 0);
+    if (log_fd < 0) log_fd = socket(1, 2 | SOCK_CLOEXEC, 0);
     if (log_fd < 0 || sendto(log_fd, msg, strlen(msg), 0, (struct sockaddr *)&a, sizeof a) < 0) {
         if (log_opt & 0x20) fprintf(stderr, "%s\n", msg);   /* LOG_PERROR */
     } else if (log_opt & 0x20) fprintf(stderr, "%s\n", strchr(msg, '>') + 1);
@@ -503,6 +521,7 @@ struct ether_addr *ether_aton_r(const char *s, struct ether_addr *e)
 }
 struct ether_addr *ether_aton(const char *s) { static struct ether_addr e; return ether_aton_r(s, &e); }
 int ether_hostton(const char *h, struct ether_addr *e) { (void)h; (void)e; return -1; }
+#ifndef __FreeBSD__
 unsigned if_nametoindex(const char *n)
 {
     struct { char name[16]; int idx; char pad[20]; } r;
@@ -514,6 +533,19 @@ unsigned if_nametoindex(const char *n)
     close(fd);
     return ok < 0 ? 0 : r.idx;
 }
+#else
+unsigned if_nametoindex(const char *n)
+{
+    struct { char name[16]; unsigned short idx; char pad[14]; } r;
+    int fd = socket(2, 2 | SOCK_CLOEXEC, 0), ok;
+    if (fd < 0) return 0;
+    memset(&r, 0, sizeof r);
+    strncpy(r.name, n, 15);
+    ok = ioctl(fd, 0xc0206920, &r);   /* SIOCGIFINDEX */
+    close(fd);
+    return ok < 0 ? 0 : r.idx;
+}
+#endif
 int getifaddrs(void **a) { (void)a; errno = ENOSYS; return -1; }
 void freeifaddrs(void *a) { (void)a; }
 struct hostent *gethostbyaddr(const void *a, unsigned l, int t) { (void)a; (void)l; (void)t; h_errno = 1; return 0; }
@@ -648,6 +680,7 @@ void *duplocale(void *l) { return l; }
 char *nl_langinfo_l(int i, void *l) { (void)l; return nl_langinfo(i); }
 
 /* the thin system calls */
+#ifndef __FreeBSD__
 int statx(int d, const char *p, int f, unsigned m, void *b) { SC(332, d, (long)p, f, m, (long)b, 0); }
 ssize_t splice(int a, void *ao, int b, void *bo, size_t n, unsigned f) { SC(275, a, (long)ao, b, (long)bo, n, f); }
 int sync_file_range(int fd, off_t o, off_t n, unsigned f) { SC(277, fd, o, n, f, 0, 0); }
@@ -718,6 +751,41 @@ int sched_setparam(int p, const void *sp) { SC(142, p, (long)sp, 0, 0, 0, 0); }
 int sched_get_priority_max(int p) { SC(146, p, 0, 0, 0, 0, 0); }
 int sched_get_priority_min(int p) { SC(147, p, 0, 0, 0, 0, 0); }
 int sched_rr_get_interval(int p, struct timespec *t) { SC(148, p, (long)t, 0, 0, 0, 0); }
+#else
+int closefrom_(int fd) { return fail(sys3(575, fd, ~0U, 0)); }
+void closefrom(int fd) { closefrom_(fd); }
+int close_range(unsigned a, unsigned b, int f) { SC(575, a, b, f, 0, 0, 0); }
+int getentropy(void *b, size_t n) { if (n > 256) { errno = EINVAL; return -1; } return getrandom(b, n, 0) == (ssize_t)n ? 0 : -1; }
+int getdtablesize(void) { SC(89, 0, 0, 0, 0, 0, 0); }
+int get_nprocs_conf(void) { return get_nprocs(); }
+int getloadavg(double *l, int n)
+{
+    static const int mib[2] = { 2, 2 };   /* vm.loadavg */
+    struct { unsigned ld[3]; long scale; } la;
+    size_t sz = sizeof la;
+    int k;
+    if (sys6(SYS___sysctl, (long)mib, 2, (long)&la, (long)&sz, 0, 0) < 0 || !la.scale) return -1;
+    for (k = 0; k < n && k < 3; k++) l[k] = (double)la.ld[k] / la.scale;
+    return k;
+}
+int eaccess(const char *p, int m) { SC(376, (long)p, m, 0, 0, 0, 0); }
+int euidaccess(const char *p, int m) { return eaccess(p, m); }
+int sigtimedwait(const void *set, void *info, const struct timespec *t) { SC(345, (long)set, (long)info, (long)t, 0, 0, 0); }
+int sigwaitinfo(const void *s, void *i) { SC(346, (long)s, (long)i, 0, 0, 0, 0); }
+int sigwait(const void *s, int *sig) { long r = sys2(429, s, sig); return r < 0 ? -r : 0; }
+int mincore(void *a, size_t n, unsigned char *v) { SC(78, (long)a, n, (long)v, 0, 0, 0); }
+int fexecve(int fd, char *const a[], char *const e[]) { SC(492, fd, (long)a, (long)e, 0, 0, 0); }
+int getresuid(uid_t *r, uid_t *e, uid_t *s) { SC(360, (long)r, (long)e, (long)s, 0, 0, 0); }
+int getresgid(gid_t *r, gid_t *e, gid_t *s) { SC(361, (long)r, (long)e, (long)s, 0, 0, 0); }
+int sched_setparam(int p, const void *sp) { SC(327, p, (long)sp, 0, 0, 0, 0); }
+int sched_getparam(int p, void *sp) { SC(328, p, (long)sp, 0, 0, 0, 0); }
+int sched_setscheduler(int p, int pol, const void *sp) { SC(329, p, pol, (long)sp, 0, 0, 0); }
+int sched_getscheduler(int p) { SC(330, p, 0, 0, 0, 0, 0); }
+int sched_get_priority_max(int p) { SC(332, p, 0, 0, 0, 0, 0); }
+int sched_get_priority_min(int p) { SC(333, p, 0, 0, 0, 0, 0); }
+int sched_rr_get_interval(int p, struct timespec *t) { SC(334, p, (long)t, 0, 0, 0, 0); }
+int sched_setaffinity(int p, size_t n, const void *m) { SC(488, 3, 2, p ? p : -1, n, (long)m, 0); }
+#endif
 int __sched_cpucount(size_t n, const unsigned long *m) { int c = 0; size_t i; for (i = 0; i < n / sizeof *m; i++) c += __builtin_popcountl(m[i]); return c; }
 void *__sched_cpualloc(size_t n) { return calloc(1, (n + 63) / 64 * 8); }
 void __sched_cpufree(void *p) { free(p); }
@@ -785,6 +853,7 @@ static struct protoent_ protos[] = { { "ip", no_alias, 0 }, { "icmp", no_alias, 
 void *getprotobyname(const char *n) { size_t i; for (i = 0; i < sizeof protos / sizeof *protos; i++) if (!strcmp(protos[i].p_name, n)) return &protos[i]; return 0; }
 void *getprotobynumber(int p) { size_t i; for (i = 0; i < sizeof protos / sizeof *protos; i++) if (protos[i].p_proto == p) return &protos[i]; return 0; }
 void *getservbyport(int p, const char *pr) { (void)p; (void)pr; return 0; }
+#ifndef __FreeBSD__
 char *if_indextoname(unsigned i, char *n)
 {
     struct { char name[16]; int idx; char pad[20]; } r;
@@ -797,6 +866,9 @@ char *if_indextoname(unsigned i, char *n)
     memcpy(n, r.name, 16);
     return n;
 }
+#else
+char *if_indextoname(unsigned i, char *n) { (void)i; (void)n; errno = ENXIO; return 0; }
+#endif
 void *if_nameindex(void) { errno = ENOSYS; return 0; }
 void if_freenameindex(void *p) { (void)p; }
 unsigned long inet_lnaof(unsigned long a) { (void)a; return 0; }
@@ -814,17 +886,22 @@ int res_nsearch(void *s, const char *d, int c, int t, unsigned char *a, int al) 
 int dn_expand(const unsigned char *m, const unsigned char *e, const unsigned char *c, char *d, int l) { (void)m; (void)e; (void)c; (void)d; (void)l; return -1; }
 
 /* semaphores, on a futex */
+static long futex(volatile int *a, int op, int v, const struct timespec *t, int v3);
+#ifdef __FreeBSD__
+typedef struct { volatile int v; int pad[3]; } sem_t_;        /* FreeBSD's sem_t is 16 bytes */
+#else
 typedef struct { volatile int v; int pad[7]; } sem_t_;
+#endif
 int sem_init(sem_t_ *s, int sh, unsigned v) { (void)sh; s->v = v; return 0; }
 int sem_destroy(sem_t_ *s) { (void)s; return 0; }
 int sem_getvalue(sem_t_ *s, int *v) { *v = s->v; return 0; }
-int sem_post(sem_t_ *s) { __atomic_fetch_add(&s->v, 1, __ATOMIC_SEQ_CST); sys6(202, (long)&s->v, 1, 1, 0, 0, 0); return 0; }
+int sem_post(sem_t_ *s) { __atomic_fetch_add(&s->v, 1, __ATOMIC_SEQ_CST); futex(&s->v, 1, 1, 0, 0); return 0; }
 int sem_trywait(sem_t_ *s) { int v = s->v; while (v > 0) { if (__atomic_compare_exchange_n(&s->v, &v, v - 1, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) return 0; } errno = EAGAIN; return -1; }
 int sem_timedwait(sem_t_ *s, const struct timespec *t)
 {
     while (sem_trywait(s)) {
-        long r = sys6(202, (long)&s->v, 9 | 128, 0, (long)t, 0, ~0U);   /* FUTEX_WAIT_BITSET, absolute CLOCK_REALTIME */
-        if (r == -110) { errno = ETIMEDOUT; return -1; }
+        long r = t ? futex(&s->v, 9 | 256, 0, t, ~0U) : futex(&s->v, 0, 0, 0, 0);   /* FUTEX_WAIT_BITSET, absolute CLOCK_REALTIME */
+        if (r == -ETIMEDOUT) { errno = ETIMEDOUT; return -1; }
     }
     return 0;
 }
@@ -833,11 +910,24 @@ int sem_clockwait(sem_t_ *s, int c, const struct timespec *t) { (void)c; return 
 
 /* pthread attributes and names: one thread, so they keep what they are told */
 int pthread_attr_setscope(void *a, int s) { (void)a; (void)s; return 0; }
+#ifdef __FreeBSD__
+int pthread_attr_get_np(unsigned long t, void *a) { (void)t; (void)a; return 0; }
+int pthread_attr_init(void *a);
+int pthread_getattr_np(unsigned long t, void *a) { (void)t; return pthread_attr_init(a); }
+#else
 int pthread_getattr_np(unsigned long t, void *a) { (void)t; (void)a; return 0; }
+#endif
 int pthread_rwlockattr_setkind_np(void *a, int k) { (void)a; (void)k; return 0; }
 int pthread_getcpuclockid(unsigned long t, int *c) { (void)t; *c = 2; return 0; }
+#ifdef __FreeBSD__
+int pthread_setname_np(unsigned long t, const char *n) { long r = sys2(464, ((long *)(t + 0x200))[0], n); return r < 0 ? -r : 0; }   /* thr_set_name */
+void pthread_set_name_np(unsigned long t, const char *n) { pthread_setname_np(t, n); }
+int pthread_getname_np(unsigned long t, char *n, size_t l) { (void)t; if (l) *n = 0; return 0; }
+void pthread_get_name_np(unsigned long t, char *n, size_t l) { pthread_getname_np(t, n, l); }
+#else
 int pthread_setname_np(unsigned long t, const char *n) { (void)t; return prctl(15, (unsigned long)n, 0, 0, 0) ? errno : 0; }
 int pthread_getname_np(unsigned long t, char *n, size_t l) { char b[16]; (void)t; if (prctl(16, (unsigned long)b, 0, 0, 0)) return errno; snprintf(n, l, "%s", b); return 0; }
+#endif
 void __pthread_register_cancel(void *b) { (void)b; }
 void __pthread_unregister_cancel(void *b) { (void)b; }
 
@@ -918,6 +1008,7 @@ void sincos(double x, double *s, double *c) { *s = sin(x); *c = cos(x); }
 void sincosf(float x, float *s, float *c) { *s = sinf(x); *c = cosf(x); }
 
 /* pseudo terminals */
+#ifndef __FreeBSD__
 int ptsname_r(int fd, char *b, size_t n) { unsigned p; if (ioctl(fd, 0x80045430, &p)) return errno; snprintf(b, n, "/dev/pts/%u", p); return 0; }
 int login_tty(int fd)
 {
@@ -940,6 +1031,30 @@ int openpty(int *m, int *s, char *name, const void *t, const void *w)
     *m = mfd;
     return 0;
 }
+#else
+int ptsname_r(int fd, char *b, size_t n) { char *p = ptsname(fd); if (!p) return errno; snprintf(b, n, "%s", p); return 0; }
+int login_tty(int fd)
+{
+    setsid();
+    if (ioctl(fd, 0x20007461, 0)) return -1;  /* TIOCSCTTY */
+    dup2(fd, 0); dup2(fd, 1); dup2(fd, 2);
+    if (fd > 2) close(fd);
+    return 0;
+}
+int openpty(int *m, int *s, char *name, const void *t, const void *w)
+{
+    char n[64];
+    int mfd = posix_openpt(O_RDWR | O_NOCTTY);
+    if (mfd < 0) return -1;
+    if (grantpt(mfd) || unlockpt(mfd) || ptsname_r(mfd, n, sizeof n)) { close(mfd); return -1; }
+    if ((*s = open(n, O_RDWR | O_NOCTTY)) < 0) { close(mfd); return -1; }
+    if (t) tcsetattr(*s, 0, (void *)t);
+    if (w) ioctl(*s, 0x80087467, (void *)w);  /* TIOCSWINSZ */
+    if (name) strcpy(name, n);
+    *m = mfd;
+    return 0;
+}
+#endif
 int forkpty(int *m, char *name, const void *t, const void *w)
 {
     int s;
