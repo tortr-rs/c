@@ -605,7 +605,11 @@ double strtod_l(const char *s, char **e, void *l) { (void)l; return strtod(s, e)
 
 /* errors */
 int strerror_r_gnu_(int e, char *b, size_t n) { snprintf(b, n, "%s", strerror(e)); return 0; }
+#ifdef __FreeBSD__
+int strerror_r(int e, char *b, size_t n) { return strlcpy(b, strerror(e), n) >= n ? ERANGE : 0; }
+#else
 char *strerror_r(int e, char *b, size_t n) { (void)b; (void)n; return strerror(e); }     /* glibc's GNU form, what its programs link */
+#endif
 int __xpg_strerror_r(int e, char *b, size_t n) { return strerror_r_gnu_(e, b, n); }
 const char *strerrorname_np(int e) { (void)e; return 0; }
 char *secure_getenv(const char *n) { return getuid() == geteuid() && getgid() == getegid() ? getenv(n) : 0; }
@@ -931,13 +935,34 @@ int pthread_getname_np(unsigned long t, char *n, size_t l) { char b[16]; (void)t
 void __pthread_register_cancel(void *b) { (void)b; }
 void __pthread_unregister_cancel(void *b) { (void)b; }
 
-/* posix_spawn: fork, the file actions, exec */
-typedef struct { int n; struct sa_ { int op, fd, nfd, flags; mode_t mode; char *path; } *a; } spawn_fa;
-typedef struct { short flags; int pgrp; sigset_t def, mask; } spawn_at;
-int posix_spawn_file_actions_init(spawn_fa *f) { f->n = 0; f->a = 0; return 0; }
-int posix_spawn_file_actions_destroy(spawn_fa *f) { int i; for (i = 0; i < f->n; i++) free(f->a[i].path); free(f->a); return 0; }
-static int fa_add(spawn_fa *f, int op, int fd, int nfd, const char *p, int fl, mode_t m)
+/* posix_spawn: fork, the file actions, exec. FreeBSD's two types are pointers, so there P() is what they point at */
+#ifdef __FreeBSD__
+#define SPAWN_SIGDEF 0x10
+#define SPAWN_SIGMASK 0x20
+#define P(x) (*(x))
+#define SPAWN_NEW(x) ((*(x) = calloc(1, sizeof **(x))) ? 0 : ENOMEM)
+#define SPAWN_FREE(x) (free(*(x)), *(x) = 0)
+#else
+#define SPAWN_SIGDEF 4
+#define SPAWN_SIGMASK 8
+#define P(x) (x)
+#define SPAWN_NEW(x) (memset(x, 0, sizeof *(x)), 0)
+#define SPAWN_FREE(x) ((void)0)
+#endif
+typedef struct { int n; struct sa_ { int op, fd, nfd, flags; mode_t mode; char *path; } *a; } spawn_fa_;
+typedef struct { short flags; int pgrp; sigset_t def, mask; } spawn_at_;
+#ifdef __FreeBSD__
+typedef spawn_fa_ *spawn_fa;
+typedef spawn_at_ *spawn_at;
+#else
+typedef spawn_fa_ spawn_fa;
+typedef spawn_at_ spawn_at;
+#endif
+int posix_spawn_file_actions_init(spawn_fa *f) { return SPAWN_NEW(f); }
+int posix_spawn_file_actions_destroy(spawn_fa *x) { spawn_fa_ *f = P(x); int i; for (i = 0; i < f->n; i++) free(f->a[i].path); free(f->a); SPAWN_FREE(x); return 0; }
+static int fa_add(spawn_fa *x, int op, int fd, int nfd, const char *p, int fl, mode_t m)
 {
+    spawn_fa_ *f = P(x);
     f->a = realloc(f->a, (f->n + 1) * sizeof *f->a);
     f->a[f->n].op = op; f->a[f->n].fd = fd; f->a[f->n].nfd = nfd; f->a[f->n].flags = fl; f->a[f->n].mode = m; f->a[f->n].path = p ? strdup(p) : 0;
     f->n++;
@@ -947,16 +972,18 @@ int posix_spawn_file_actions_addclose(spawn_fa *f, int fd) { return fa_add(f, 0,
 int posix_spawn_file_actions_adddup2(spawn_fa *f, int fd, int nfd) { return fa_add(f, 1, fd, nfd, 0, 0, 0); }
 int posix_spawn_file_actions_addopen(spawn_fa *f, int fd, const char *p, int fl, mode_t m) { return fa_add(f, 2, fd, 0, p, fl, m); }
 int posix_spawn_file_actions_addclosefrom_np(spawn_fa *f, int fd) { return fa_add(f, 3, fd, 0, 0, 0, 0); }
-int posix_spawnattr_init(spawn_at *a) { memset(a, 0, sizeof *a); return 0; }
-int posix_spawnattr_destroy(spawn_at *a) { (void)a; return 0; }
-int posix_spawnattr_setflags(spawn_at *a, short f) { a->flags = f; return 0; }
-int posix_spawnattr_setpgroup(spawn_at *a, int p) { a->pgrp = p; return 0; }
-int posix_spawnattr_setsigmask(spawn_at *a, const sigset_t *m) { a->mask = *m; return 0; }
-int posix_spawnattr_setsigdefault(spawn_at *a, const sigset_t *m) { a->def = *m; return 0; }
+int posix_spawnattr_init(spawn_at *a) { return SPAWN_NEW(a); }
+int posix_spawnattr_destroy(spawn_at *a) { SPAWN_FREE(a); return 0; }
+int posix_spawnattr_setflags(spawn_at *a, short f) { P(a)->flags = f; return 0; }
+int posix_spawnattr_setpgroup(spawn_at *a, int p) { P(a)->pgrp = p; return 0; }
+int posix_spawnattr_setsigmask(spawn_at *a, const sigset_t *m) { P(a)->mask = *m; return 0; }
+int posix_spawnattr_setsigdefault(spawn_at *a, const sigset_t *m) { P(a)->def = *m; return 0; }
 int posix_spawnattr_setschedparam(spawn_at *a, const void *p) { (void)a; (void)p; return 0; }
 int posix_spawnattr_setschedpolicy(spawn_at *a, int p) { (void)a; (void)p; return 0; }
-static int spawn_(pid_t *pid, const char *path, const spawn_fa *fa, const spawn_at *at, char *const av[], char *const ev[], int search)
+static int spawn_(pid_t *pid, const char *path, const spawn_fa *fx, const spawn_at *ax, char *const av[], char *const ev[], int search)
 {
+    const spawn_fa_ *fa = fx ? P(fx) : 0;
+    const spawn_at_ *at = ax ? P(ax) : 0;
     int pfd[2], err = 0;
     pid_t p;
     if (pipe2(pfd, O_CLOEXEC)) return errno;
@@ -966,9 +993,10 @@ static int spawn_(pid_t *pid, const char *path, const spawn_fa *fa, const spawn_
         int i;
         close(pfd[0]);
         if (at) {
+            if (at->flags & 1) { setegid(getgid()); seteuid(getuid()); }      /* POSIX_SPAWN_RESETIDS */
             if (at->flags & 2) setpgid(0, at->pgrp);                          /* POSIX_SPAWN_SETPGROUP */
-            if (at->flags & 4) for (i = 1; i < 65; i++) if (sigismember(&at->def, i)) signal(i, SIG_DFL);
-            if (at->flags & 8) sigprocmask(SIG_SETMASK, &at->mask, 0);
+            if (at->flags & SPAWN_SIGDEF) for (i = 1; i < 65; i++) if (sigismember(&at->def, i)) signal(i, SIG_DFL);
+            if (at->flags & SPAWN_SIGMASK) sigprocmask(SIG_SETMASK, &at->mask, 0);
         }
         for (i = 0; fa && i < fa->n; i++) {
             struct sa_ *a = &fa->a[i];
@@ -977,6 +1005,8 @@ static int spawn_(pid_t *pid, const char *path, const spawn_fa *fa, const spawn_
             else if (a->op == 1) r = a->fd == a->nfd ? fcntl(a->fd, F_SETFD, 0) : dup2(a->fd, a->nfd);
             else if (a->op == 2) { int fd = open(a->path, a->flags, a->mode); if (fd < 0) r = -1; else if (fd != a->fd) { r = dup2(fd, a->fd); close(fd); } }
             else if (a->op == 3) closefrom(a->fd);
+            else if (a->op == 4) r = chdir(a->path);
+            else if (a->op == 5) r = fchdir(a->fd);
             if (r < 0) goto fail;
         }
         if (search) execvpe(path, av, ev); else execve(path, av, ev);
@@ -994,6 +1024,7 @@ static int spawn_(pid_t *pid, const char *path, const spawn_fa *fa, const spawn_
 }
 int posix_spawn(pid_t *pid, const char *p, const spawn_fa *fa, const spawn_at *at, char *const av[], char *const ev[]) { return spawn_(pid, p, fa, at, av, ev, 0); }
 int posix_spawnp(pid_t *pid, const char *p, const spawn_fa *fa, const spawn_at *at, char *const av[], char *const ev[]) { return spawn_(pid, p, fa, at, av, ev, 1); }
+#undef P
 
 /* math: what libm had that c.h did not */
 double exp10(double x) { return pow(10, x); }

@@ -81,7 +81,11 @@ static volatile int c_heap_lock[3], c_stdio_lock[3], c_tz_lock[3];
 #define pathconf c_stub_pathconf
 #define fpathconf c_stub_fpathconf
 #endif
+#define in6addr_any c_in6_any      /* c.h's are static, fbsd2.h exports the names */
+#define in6addr_loopback c_in6_loopback
 #include "c.h"
+#undef in6addr_any
+#undef in6addr_loopback
 #undef dlopen
 #undef dlsym
 #undef dlclose
@@ -962,4 +966,5 @@ unsigned long getauxval(unsigned long k) { return auxv_p ? aux(auxv_p, k) : 0; }
 #include "regex.h"
 #ifdef __FreeBSD__
 #include "fbsd.h"
+#include "fbsd2.h"
 #endif

@@ -3000,7 +3000,27 @@ static int format(struct out *o, const char *fmt, va_list ap)
             continue;
         }
         case 'c': b[0] = va_arg(ap, int); len = 1; break;
-        case 's': s = va_arg(ap, char *); if (!s) s = "(null)"; len = strlen(s); if (prec >= 0 && prec < len) len = prec; break;
+        case 's':
+            if (size == 1) {        /* %ls: UTF-8 a character at a time, the precision counts bytes */
+                const int *w = va_arg(ap, const int *);
+                size_t n = 0, k, m = 0;
+                char *t;
+                if (!w) w = (const int[]){ '(', 'n', 'u', 'l', 'l', ')', 0 };
+                while (w[m]) m++;
+                if (!(t = malloc(m * 4 + 1))) continue;
+                for (k = 0; k < m; k++) {
+                    unsigned c = w[k];
+                    int l = c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4, j;
+                    if (prec >= 0 && n + l > (size_t)prec) break;
+                    for (j = l - 1; j > 0; j--, c >>= 6) t[n + j] = 0x80 | (c & 63);
+                    t[n] = l == 1 ? c : (0xf00 >> l) | c;
+                    n += l;
+                }
+                out_field(o, "", t, n, width, left, 0);
+                free(t);
+                continue;
+            }
+            s = va_arg(ap, char *); if (!s) s = "(null)"; len = strlen(s); if (prec >= 0 && prec < len) len = prec; break;
         case 'f': case 'F': case 'e': case 'E': case 'g': case 'G': {
             long double v = size == 3 ? va_arg(ap, long double) : va_arg(ap, double);
             pre = v < 0 ? "-" : plus ? "+" : space ? " " : "";
@@ -3278,15 +3298,27 @@ static char *c_field(char **p)
 static struct passwd *c_getpw(const char *name, long id)
 {
     static struct passwd pw; static char line[2048];
-    FILE *f = fopen("/etc/passwd", "r");
-    if (!f) return NULL;
+    FILE *f = NULL;
+    int full = 0;
+#ifdef __FreeBSD__
+    /* root sees the hashes: name:hash:uid:gid:class:change:expire:gecos:dir:shell */
+    if (!geteuid() && (f = fopen("/etc/master.passwd", "r"))) full = 1;
+#endif
+    if (!f && !(f = fopen("/etc/passwd", "r"))) return NULL;
     while (fgets(line, sizeof line, f)) {
         char *p = line, *nl = strchr(line, '\n'), *uid, *gid;
         if (nl) *nl = 0;
         if (!line[0] || line[0] == '#') continue;
         pw.pw_name = c_field(&p); pw.pw_passwd = c_field(&p); uid = c_field(&p); gid = c_field(&p);
+        C_PW_CLASS(&pw);
+#ifdef __FreeBSD__
+        pw.pw_change = pw.pw_expire = 0;
+        if (full) { pw.pw_class = c_field(&p); pw.pw_change = strtoul(c_field(&p), NULL, 10); pw.pw_expire = strtoul(c_field(&p), NULL, 10); }
+#else
+        (void)full;
+#endif
         pw.pw_gecos = c_field(&p); pw.pw_dir = c_field(&p); pw.pw_shell = c_field(&p);
-        pw.pw_uid = strtoul(uid, NULL, 10); pw.pw_gid = strtoul(gid, NULL, 10); C_PW_CLASS(&pw);
+        pw.pw_uid = strtoul(uid, NULL, 10); pw.pw_gid = strtoul(gid, NULL, 10);
         if (name ? !strcmp(pw.pw_name, name) : (long)pw.pw_uid == id) { fclose(f); return &pw; }
     }
     fclose(f);

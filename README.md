@@ -40,8 +40,10 @@ less, make, cc (clang compiles), openssl and s_client, ssh -V, jq, curl over htt
 --version, btop --version (libc++), fzf (Go with cgo), and C and C++ tests of threads, TLS, exceptions and stdio.
 Local time follows TZ or /etc/localtime: zone files and POSIX rules, with tm_gmtoff and tm_zone (python3.12's time
 module runs).
+fbsd2.h has kqueue, inotify, timerfd, memfd and shared memory, contexts, spawn, named semaphores, wide strings, and the
+long double, complex and Bessel functions of libm (long double ones on x87, their last digit is not promised).
 Not there yet: locales past C and UTF-8, ACLs and MAC labels (none, as a file system without them), aio and mq
-beyond what librt does itself, getcontext, the Bessel functions, i386.
+beyond what librt does itself, open_memstream, dbm, NIS, i386.
 
 c.h itself stays the libc of Chamesle's own tools. What the shared build needs is behind macros that are empty
 otherwise (C_GLIBC_FILE, C_FBSD_FILE, C_TLS_ERRNO, C_LOCK, C_FSYNC, C_NO_START): mag, rifle and reach build as before.
