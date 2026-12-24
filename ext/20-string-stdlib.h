@@ -347,12 +347,6 @@ int fputs_unlocked(const char *s, FILE *f) { return fputs(s, f); }
 #define CLOCK_BOOTTIME 7
 #define TIMER_ABSTIME 1
 #endif
-long timezone;
-int daylight;
-char *tzname[2] = { "UTC", "UTC" };
-void tzset(void) { }
-struct tm *gmtime_r(const time_t *t, struct tm *out) { *out = *gmtime(t); return out; }
-struct tm *localtime_r(const time_t *t, struct tm *out) { *out = *localtime(t); return out; }
 double difftime(time_t a, time_t b) { return (double)(a - b); }
 char *asctime_r(const struct tm *t, char *buf)
 {
@@ -361,8 +355,8 @@ char *asctime_r(const struct tm *t, char *buf)
     return buf;
 }
 char *asctime(const struct tm *t) { static char buf[32]; return asctime_r(t, buf); }
-char *ctime_r(const time_t *t, char *buf) { return asctime_r(localtime(t), buf); }
-char *ctime(const time_t *t) { static char buf[32]; return ctime_r(t, buf); }
+char *ctime_r(const time_t *t, char *buf) { struct tm r; return localtime_r(t, &r) ? asctime_r(&r, buf) : NULL; }
+char *ctime(const time_t *t) { static char buf[32]; tzset(); return ctime_r(t, buf); }
 #ifdef __FreeBSD__
 int clock_settime(int clk, const struct timespec *t) { return fail(sys2(SYS_clock_settime, clk, t)); }
 #else
@@ -424,7 +418,18 @@ char *strptime(const char *s, const char *fmt, struct tm *tm)
         case 'F': s = strptime(s, "%Y-%m-%d", tm); if (!s) return NULL; break;
         case 'D': s = strptime(s, "%m/%d/%y", tm); if (!s) return NULL; break;
         case 'n': case 't': while (isspace((unsigned char)*s)) s++; break;
-        case 'z': if (*s == 'Z') { s++; break; } if (*s != '+' && *s != '-') return NULL; s++; while (isdigit((unsigned char)*s) || *s == ':') s++; break;
+        case 'z':
+            if (*s == 'Z') { s++; tm->tm_gmtoff = 0; break; }
+            if (*s != '+' && *s != '-') return NULL;
+            for (v = i = 0, e = (char *)s + 1; i < 4 && (isdigit((unsigned char)*e) || (*e == ':' && i == 2)); e++) if (*e != ':') { v = v * 10 + *e - '0'; i++; }
+            if (i != 2 && i != 4) return NULL;
+            if (i == 2) v *= 100;
+            tm->tm_gmtoff = (v / 100 * 60 + v % 100) * (*s == '-' ? -60 : 60); s = e; break;
+        case 's': { time_t c = strtoll(s, &e, 10); if (e == s || !localtime_r(&c, tm)) return NULL; s = e; break; }
+        case 'I': v = strtol(s, &e, 10); if (e == s || v < 1 || v > 12) return NULL; tm->tm_hour = tm->tm_hour / 12 * 12 + v % 12; s = e; break;
+        case 'p':
+            if (strncasecmp(s, "am", 2) && strncasecmp(s, "pm", 2)) return NULL;
+            tm->tm_hour = tm->tm_hour % 12 + ((*s | 32) == 'p' ? 12 : 0); s += 2; break;
         case 'Z': while (isalpha((unsigned char)*s)) s++; break;
         case '%': if (*s++ != '%') return NULL; break;
         default: return NULL;

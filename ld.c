@@ -19,7 +19,7 @@ int *__errno_location(void);
 /* malloc and stdio take a lock once a second thread exists */
 void c_rlock(volatile int *l);
 void c_runlock(volatile int *l);
-static volatile int c_heap_lock[3], c_stdio_lock[3];
+static volatile int c_heap_lock[3], c_stdio_lock[3], c_tz_lock[3];
 #define C_LOCK(l) c_rlock(l)
 #ifdef __FreeBSD__
 /* inline feof_unlocked and co read _flags and _file */
