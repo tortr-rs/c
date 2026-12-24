@@ -11,6 +11,10 @@
 #define C_LOCK(l)
 #define C_UNLOCK(l)
 #endif
+#ifndef C_FFLUSHED      /* open_memstream, in the shared build */
+#define C_FFLUSHED(f)
+#define C_FCLOSED(f)
+#endif
 #ifndef C_FSYNC
 #define C_FSYNC(f)
 #endif
@@ -1565,7 +1569,7 @@ static int fflush_raw_(FILE *f)
     if (!f->write && f->n > f->pos && f->rd && !f->wr) return 0;
     return flush_one(f);
 }
-int fflush(FILE *f) { int r; C_LOCK(c_stdio_lock); r = fflush_raw_(f); if (f) C_FSYNC(f); C_UNLOCK(c_stdio_lock); return r; }
+int fflush(FILE *f) { int r; C_LOCK(c_stdio_lock); r = fflush_raw_(f); if (f) C_FSYNC(f); C_FFLUSHED(f); C_UNLOCK(c_stdio_lock); return r; }
 /* going from writing to reading, or back: whatever is buffered goes first, or the file position is put right */
 static int switch_to(FILE *f, int writing)
 {
@@ -1623,6 +1627,7 @@ int fclose(FILE *f)
 {
     int r = flush_one(f);
     FILE **pp;
+    C_FCLOSED(f);
     close(f->fd);
     for (pp = &c_files; *pp; pp = &(*pp)->next) if (*pp == f) { *pp = f->next; break; }
     if (f < files_std || f > files_std + 2) free(f);
@@ -2068,6 +2073,7 @@ static struct passwd *c_getpw(const char *name, long id)
         C_PW_CLASS(&pw);
 #ifdef __FreeBSD__
         pw.pw_change = pw.pw_expire = 0;
+        pw.pw_fields = 0x13ff;      /* every field, from files: _PWF_FILES */
         if (full) { pw.pw_class = c_field(&p); pw.pw_change = strtoul(c_field(&p), NULL, 10); pw.pw_expire = strtoul(c_field(&p), NULL, 10); }
 #else
         (void)full;

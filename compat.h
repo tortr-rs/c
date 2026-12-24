@@ -546,8 +546,12 @@ unsigned if_nametoindex(const char *n)
     return ok < 0 ? 0 : r.idx;
 }
 #endif
+#ifndef __FreeBSD__
 int getifaddrs(void **a) { (void)a; errno = ENOSYS; return -1; }
+#endif
+#ifndef __FreeBSD__
 void freeifaddrs(void *a) { (void)a; }
+#endif
 struct hostent *gethostbyaddr(const void *a, unsigned l, int t) { (void)a; (void)l; (void)t; h_errno = 1; return 0; }
 int res_mkquery(int op, const char *d, int c, int t, const unsigned char *dt, int dl, const unsigned char *nr, unsigned char *b, int bl)
 { (void)op; (void)d; (void)c; (void)t; (void)dt; (void)dl; (void)nr; (void)b; (void)bl; errno = ENOSYS; return -1; }
@@ -556,7 +560,9 @@ int ns_parserr(void *h, int s, int n, void *r) { (void)h; (void)s; (void)n; (voi
 int ns_name_uncompress(const unsigned char *a, const unsigned char *b, const unsigned char *c, char *d, size_t e) { (void)a; (void)b; (void)c; (void)d; (void)e; return -1; }
 unsigned ns_get16(const unsigned char *p) { return p[0] << 8 | p[1]; }
 unsigned long ns_get32(const unsigned char *p) { return (unsigned long)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
+#ifndef __FreeBSD__
 char *crypt(const char *k, const char *s) { (void)k; (void)s; errno = ENOSYS; return 0; }
+#endif
 
 /* ---- what glibc's tools ask of the C library about itself ---- */
 
@@ -841,9 +847,15 @@ void setgrent(void) { if (gr_f) rewind(gr_f); }
 struct group *getgrent(void) { return gr_next(); }
 
 /* utmpx: nobody is logged in, as far as this libc can tell */
+#ifndef __FreeBSD__
 void setutxent(void) {}
+#endif
+#ifndef __FreeBSD__
 void endutxent(void) {}
+#endif
+#ifndef __FreeBSD__
 void *getutxent(void) { return 0; }
+#endif
 
 /* the network databases: none */
 void sethostent(int s) { (void)s; } void endhostent(void) {} void *gethostent(void) { return 0; }
@@ -873,8 +885,12 @@ char *if_indextoname(unsigned i, char *n)
 #else
 char *if_indextoname(unsigned i, char *n) { (void)i; (void)n; errno = ENXIO; return 0; }
 #endif
+#ifndef __FreeBSD__
 void *if_nameindex(void) { errno = ENOSYS; return 0; }
+#endif
+#ifndef __FreeBSD__
 void if_freenameindex(void *p) { (void)p; }
+#endif
 unsigned long inet_lnaof(unsigned long a) { (void)a; return 0; }
 unsigned long inet_netof(unsigned long a) { (void)a; return 0; }
 unsigned long inet_makeaddr(unsigned long n, unsigned long h) { return n | h; }

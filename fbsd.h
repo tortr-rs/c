@@ -557,13 +557,243 @@ char *__inet_ntoa(struct in_addr a) { return inet_ntoa(a); }
 const char *__inet_ntop(int af, const void *s, char *d, socklen_t n) { return inet_ntop(af, s, d, n); }
 int __inet_pton(int af, const char *s, void *d) { return inet_pton(af, s, d); }
 
-/* no termcap */
-int cgetent(char **b, char **db, const char *n) { (void)b; (void)db; (void)n; return -1; }
-int cgetset(const char *e) { (void)e; return 0; }
-char *cgetcap(char *b, const char *c, int t) { (void)b; (void)c; (void)t; return 0; }
-int cgetnum(char *b, const char *c, long *n) { (void)b; (void)c; (void)n; return -1; }
-int cgetstr(char *b, const char *c, char **s) { (void)b; (void)c; (void)s; return -1; }
+/* ---- capability files, login.conf and gettytab: name|name:cap:cap=str:cap#num:tc=other: ---- */
+
+static char *cget_set;
+int cgetset(const char *e) { free(cget_set); cget_set = e ? strdup(e) : 0; return 0; }
 int cgetclose(void) { return 0; }
+int cgetmatch(const char *b, const char *n)
+{
+    size_t l = strlen(n);
+    if (!l) return -1;
+    for (;;) {
+        if (!strncmp(b, n, l) && (b[l] == '|' || b[l] == ':' || !b[l])) return 0;
+        b += strcspn(b, "|:");
+        if (*b++ != '|') return -1;
+    }
+}
+/* the entry of n in the text files of db, its lines joined, or 0 */
+static char *cget_find(char **db, const char *n)
+{
+    int i;
+    if (cget_set && !cgetmatch(cget_set, n)) return strdup(cget_set);
+    for (i = 0; db[i]; i++) {
+        FILE *f = fopen(db[i], "r");
+        char *l = 0, *e = 0;
+        size_t cap = 0, el = 0;
+        ssize_t k;
+        while (f && (k = getline(&l, &cap, f)) > 0) {
+            char *q = l;
+            int more;
+            if (l[k - 1] == '\n') l[--k] = 0;
+            if (!el && (*l == '#' || !l[strspn(l, " \t")])) continue;
+            if ((more = k && l[k - 1] == '\\')) l[--k] = 0;
+            if (el) q += strspn(q, " \t");
+            k = strlen(q);
+            e = realloc(e, el + k + 1);
+            memcpy(e + el, q, k + 1); el += k;
+            if (more) continue;
+            if (!cgetmatch(e, n)) { free(l); fclose(f); return e; }
+            el = 0;
+        }
+        free(l); free(e);
+        if (f) fclose(f);
+    }
+    return 0;
+}
+static int cget_ent(char **out, char **db, const char *n, int depth)
+{
+    char *e, *t;
+    int bad = 0;
+    if (depth > 32) return -3;
+    if (!(e = cget_find(db, n))) return -1;
+    while ((t = strstr(e, ":tc="))) {       /* its text goes where the tc was */
+        size_t nl = strcspn(t + 4, ":"), at = t - e, xl;
+        char *nm = strndup(t + 4, nl), *x = 0, *xb, *r;
+        int k = cget_ent(&x, db, nm, depth + 1);
+        free(nm);
+        if (k < -1) { free(e); return k; }
+        if (k) bad = 1;
+        xb = x ? strchr(x, ':') : 0;
+        if (!xb) xb = ":";
+        xl = strlen(xb);
+        r = malloc(at + xl + strlen(t + 4 + nl) + 1);
+        memcpy(r, e, at); memcpy(r + at, xb, xl);
+        strcpy(r + at + xl, t + 4 + nl);
+        free(x); free(e); e = r;
+    }
+    *out = e;
+    return bad;
+}
+int cgetent(char **b, char **db, const char *n) { return cget_ent(b, db, n, 0); }
+char *cgetcap(char *b, const char *c, int t)
+{
+    size_t l = strlen(c);
+    for (;;) {
+        b += strcspn(b, ":");
+        if (!*b) return 0;
+        b++;
+        if (strncmp(b, c, l)) continue;
+        if (b[l] == '@') return 0;
+        if (t == ':' ? b[l] == ':' || !b[l] : b[l] == t) return b + l + (t != ':');
+    }
+}
+int cgetnum(char *b, const char *c, long *n)
+{
+    char *p = cgetcap(b, c, '#');
+    if (!p || !isdigit((unsigned char)*p)) return -1;
+    *n = strtol(p, 0, 0);
+    return 0;
+}
+static int cget_str(char *b, const char *c, char **s, int raw)
+{
+    char *p = cgetcap(b, c, '='), *r, *w;
+    if (!p) return -1;
+    if (!(w = r = malloc(strcspn(p, ":") + 1))) return -2;
+    for (; *p && *p != ':'; p++) {
+        if (raw) *w++ = *p;
+        else if (*p == '^' && p[1]) { p++; *w++ = *p == '?' ? 0177 : *p & 037; }
+        else if (*p == '\\' && p[1]) {
+            static const char from[] = "bBtTnNfFrReEcC", to[] = "\b\b\t\t\n\n\f\f\r\r\033\033::";
+            const char *q;
+            p++;
+            if (*p >= '0' && *p <= '7') { int v = 0, k; for (k = 0; k < 3 && *p >= '0' && *p <= '7'; k++) v = v * 8 + *p++ - '0'; p--; *w++ = v; }
+            else *w++ = (q = strchr(from, *p)) ? to[q - from] : *p;
+        } else *w++ = *p;
+    }
+    *w = 0; *s = r;
+    return w - r;
+}
+int cgetstr(char *b, const char *c, char **s) { return cget_str(b, c, s, 0); }
+int cgetustr(char *b, const char *c, char **s) { return cget_str(b, c, s, 1); }
+
+/* ---- the interfaces, from the routing table's sysctl ---- */
+
+struct ifaddrs_ { struct ifaddrs_ *next; char *name; unsigned flags; void *addr, *mask, *dst, *data; };
+void freeifaddrs(struct ifaddrs_ *a) { while (a) { struct ifaddrs_ *n = a->next; free(a); a = n; } }
+int getifaddrs(struct ifaddrs_ **out)
+{
+    int mib[6] = { 4, 17, 0, 0, 5, 0 };     /* CTL_NET, PF_ROUTE, NET_RT_IFLISTL */
+    size_t n = 0;
+    char *b = 0, *p, name[32] = "";
+    unsigned fl = 0;
+    struct ifaddrs_ **tail = out;
+    *out = 0;
+    for (;;) {
+        if (sysctl(mib, 6, 0, &n, 0, 0) < 0) return -1;
+        n += 4096;
+        if (!(b = malloc(n))) return -1;
+        if (!sysctl(mib, 6, b, &n, 0, 0)) break;
+        free(b);
+        if (errno != ENOMEM) return -1;
+    }
+    for (p = b; p < b + n; p += *(unsigned short *)p) {
+        int type = (unsigned char)p[3], addrs = *(int *)(p + 4), i;
+        unsigned short hl = *(unsigned short *)(p + 16), doff = *(unsigned short *)(p + 18);
+        char *sa = p + hl, *at[8] = { 0 }, *w;
+        struct ifaddrs_ *a;
+        size_t need;
+        if (type != 0xe && type != 0xc) continue;       /* RTM_IFINFO, RTM_NEWADDR */
+        for (i = 0; i < 8; i++) if (addrs & 1 << i) { unsigned l = (unsigned char)*sa; at[i] = sa; sa += l ? (l + 7) & ~7u : 8; }
+        if (type == 0xe) {
+            if (!at[4]) continue;       /* a sockaddr_dl: the name's length at 5, the name at 8 */
+            fl = *(unsigned *)(p + 8);
+            i = (unsigned char)at[4][5];
+            if (i > 31) i = 31;
+            memcpy(name, at[4] + 8, i); name[i] = 0;
+            at[5] = at[4]; at[2] = at[7] = 0;
+        } else if (!at[5]) continue;
+        need = sizeof *a + 32 + 152 + 256 * 3;
+        if (!(a = calloc(1, need))) { free(b); freeifaddrs(*out); *out = 0; return -1; }
+        w = (char *)(a + 1);
+        a->name = strcpy(w, name); w += 32;
+        a->flags = fl;
+        memcpy(a->data = w, p + doff, 152);
+        w += 152;
+        memcpy(a->addr = w, at[5], (unsigned char)*at[5]); w += 256;
+        if (at[2]) { memcpy(a->mask = w, at[2], (unsigned char)*at[2]); w[1] = at[5][1]; if (!*w) *w = *at[5]; w += 256; }
+        if (at[7]) memcpy(a->dst = w, at[7], (unsigned char)*at[7]);
+        *tail = a; tail = &a->next;
+    }
+    free(b);
+    return 0;
+}
+struct ifname_ { unsigned i; char *n; };
+struct ifname_ *if_nameindex(void)
+{
+    struct ifaddrs_ *l, *a;
+    struct ifname_ *r;
+    int n = 0;
+    if (getifaddrs(&l) < 0) return 0;
+    for (a = l; a; a = a->next) n += ((unsigned char *)a->addr)[1] == 18;
+    if ((r = calloc(n + 1, sizeof *r)))
+        for (n = 0, a = l; a; a = a->next) if (((unsigned char *)a->addr)[1] == 18) { r[n].i = *(unsigned short *)((char *)a->addr + 2); r[n++].n = strdup(a->name); }
+    freeifaddrs(l);
+    return r;
+}
+void if_freenameindex(struct ifname_ *r) { struct ifname_ *p; for (p = r; p && p->n; p++) free(p->n); free(r); }
+
+/* ---- who is logged in: /var/run/utx.active, 197-byte records, big-endian ---- */
+
+struct utmpx_ { short type; struct timeval tv; char id[8]; int pid; char user[32], line[16], host[128], spare[64]; };
+static int utx_fd = -1;
+static void utx_pack(const struct utmpx_ *u, unsigned char *r)
+{
+    unsigned long long t = u->tv.tv_sec * 1000000ULL + u->tv.tv_usec;
+    int i;
+    memset(r, 0, 197);
+    r[0] = u->type;
+    for (i = 0; i < 8; i++) r[1 + i] = t >> (56 - 8 * i);
+    memcpy(r + 9, u->id, 8);
+    for (i = 0; i < 4; i++) r[17 + i] = (unsigned)u->pid >> (24 - 8 * i);
+    memcpy(r + 21, u->user, 32); memcpy(r + 53, u->line, 16); memcpy(r + 69, u->host, 128);
+}
+void endutxent(void) { if (utx_fd >= 0) close(utx_fd); utx_fd = -1; }
+void setutxent(void) { endutxent(); }
+struct utmpx_ *getutxent(void)
+{
+    static struct utmpx_ u;
+    unsigned char r[197];
+    unsigned long long t = 0;
+    int i;
+    if (utx_fd < 0 && (utx_fd = open("/var/run/utx.active", O_RDONLY | O_CLOEXEC)) < 0) return 0;
+    if (read(utx_fd, r, 197) != 197) return 0;
+    memset(&u, 0, sizeof u);
+    u.type = r[0];
+    for (i = 0; i < 8; i++) t = t << 8 | r[1 + i];
+    u.tv.tv_sec = t / 1000000; u.tv.tv_usec = t % 1000000;
+    memcpy(u.id, r + 9, 8);
+    u.pid = (int)((unsigned)r[17] << 24 | r[18] << 16 | r[19] << 8 | r[20]);
+    memcpy(u.user, r + 21, 32); memcpy(u.line, r + 53, 16); memcpy(u.host, r + 69, 128);
+    return &u;
+}
+struct utmpx_ *getutxline(const struct utmpx_ *l) { struct utmpx_ *u; while ((u = getutxent())) if ((u->type == 4 || u->type == 6) && !strncmp(u->line, l->line, 16)) return u; return 0; }
+struct utmpx_ *getutxid(const struct utmpx_ *l) { struct utmpx_ *u; while ((u = getutxent())) if (l->type < 4 ? u->type == l->type : u->type >= 4 && !memcmp(u->id, l->id, 8)) return u; return 0; }
+struct utmpx_ *getutxuser(const char *n) { struct utmpx_ *u; while ((u = getutxent())) if (u->type == 4 && !strncmp(u->user, n, 32)) return u; return 0; }
+int setutxdb(int t, const char *f) { (void)t; (void)f; errno = EOPNOTSUPP; return -1; }
+/* over the record with the same id, or one that is free, or at the end; a dead one keeps only its id and time */
+struct utmpx_ *pututxline(const struct utmpx_ *in)
+{
+    static struct utmpx_ u;
+    unsigned char r[197], o[197];
+    long at, free_ = -1;
+    int fd = open("/var/run/utx.active", O_RDWR | O_CREAT | O_CLOEXEC, 0644), hit = 0;
+    if (fd < 0) return 0;
+    u = *in;
+    if (!u.tv.tv_sec) gettimeofday(&u.tv, 0);
+    if (u.type == 7) memset(u.user, 0, 32), memset(u.line, 0, 16), memset(u.host, 0, 128);
+    utx_pack(&u, r);
+    flock(fd, 2);
+    for (at = 0; pread(fd, o, 197, at) == 197; at += 197) {
+        if (u.type < 4 ? o[0] == r[0] : o[0] >= 4 && !memcmp(o + 9, r + 9, 8)) { hit = 1; break; }
+        if (free_ < 0 && (!o[0] || o[0] == 7)) free_ = at;
+    }
+    if (u.type == 7 && !hit) { close(fd); errno = ESRCH; return 0; }
+    if (!hit && free_ >= 0) at = free_;
+    pwrite(fd, r, 197, at);
+    close(fd);
+    return &u;
+}
 int acl_get_brand_np(void *a, int *b) { (void)a; *b = 0; return 0; }
 int acl_get_entry(void *a, int id, void **e) { (void)a; (void)id; (void)e; return 0; }
 #define ACL_NONE_(n) int n() { errno = EOPNOTSUPP; return -1; }
