@@ -647,3 +647,83 @@ int vswscanf(const wchar_t *s, const wchar_t *f, va_list ap)
     return r;
 }
 int swscanf(const wchar_t *s, const wchar_t *f, ...) { va_list ap; int r; va_start(ap, f); r = vswscanf(s, f, ap); va_end(ap); return r; }
+
+/* /etc/ttys: name, "command", type, then on, off, secure, window="..", group=.. and so on */
+struct ttyent { char *ty_name, *ty_getty, *ty_type; int ty_status; char *ty_window, *ty_comment, *ty_group; };
+static FILE *c_ttys;
+/* the word at *p, its quotes gone, and *p at the next. 0 when there is none */
+static char *tty_word(char **p)
+{
+    char *s = *p, *w, *d;
+    int q = 0;
+    while (*s == ' ' || *s == '\t') s++;
+    if (!*s) { *p = s; return 0; }
+    for (w = d = s; *s && (q || (*s != ' ' && *s != '\t')); s++) {
+        if (*s == '"') { q = !q; continue; }
+        if (q && *s == '\\' && s[1] == '"') s++;
+        *d++ = *s;
+    }
+    if (*s) s++;
+    *d = 0; *p = s;
+    return w;
+}
+int setttyent(void) { if (c_ttys) rewind(c_ttys); else c_ttys = fopen("/etc/ttys", "re"); return c_ttys != 0; }
+int endttyent(void) { int r = 1; if (c_ttys) { r = fclose(c_ttys) != EOF; c_ttys = 0; } return r; }
+struct ttyent *getttyent(void)
+{
+    static struct ttyent t;
+    static char *line;
+    static size_t cap;
+    static const struct { const char *n; int set, clr; } f[] = { { "off", 0, 1 }, { "on", 1, 0 }, { "secure", 2, 0 }, { "insecure", 0, 2 },
+        { "dialup", 4, 0 }, { "network", 8, 0 }, { "onifexists", 0x10, 0 }, { "onifconsole", 0x20, 0 } };
+    char *p, *w, *c;
+    ssize_t n;
+    size_t i;
+    if (!c_ttys && !setttyent()) return 0;
+    do {
+        if ((n = getline(&line, &cap, c_ttys)) < 0) return 0;
+        if (n && line[n - 1] == '\n') line[n - 1] = 0;
+        for (p = line; *p == ' ' || *p == '\t'; p++) ;
+    } while (!*p || *p == '#');
+    memset(&t, 0, sizeof t);
+    t.ty_group = (char *)"none";
+    c = 0;
+    { int q = 0; char *s; for (s = p; *s; s++) if (*s == '"') q = !q; else if (*s == '#' && !q) { *s = 0; c = s + 1; break; } }
+    t.ty_name = tty_word(&p);
+    if ((t.ty_getty = tty_word(&p))) t.ty_type = tty_word(&p);
+    while (t.ty_type && (w = tty_word(&p))) {
+        for (i = 0; i < sizeof f / sizeof *f; i++) if (!strcmp(w, f[i].n)) { t.ty_status = (t.ty_status & ~f[i].clr) | f[i].set; break; }
+        if (i < sizeof f / sizeof *f) continue;
+        if (!strncmp(w, "window=", 7)) t.ty_window = w + 7;
+        else if (!strncmp(w, "group=", 6)) t.ty_group = w + 6;
+        else break;
+    }
+    if (t.ty_status & 0x10) {           /* on if there is such a device */
+        char d[64];
+        struct stat st;
+        snprintf(d, sizeof d, "/dev/%s", t.ty_name);
+        if (!stat(d, &st)) t.ty_status |= 1;
+    }
+    if (t.ty_status & 0x20) {           /* on if it is a console: kern.console is "in use,/available," */
+        char b[256], *e, *k;
+        size_t l = sizeof b - 1;
+        if (!sysctlbyname("kern.console", b, &l, 0, 0)) {
+            b[l < sizeof b ? l : sizeof b - 1] = 0;
+            if ((e = strchr(b, '/'))) *e = 0;
+            for (k = strtok_r(b, ",", &e); k; k = strtok_r(0, ",", &e)) if (!strcmp(k, t.ty_name)) t.ty_status |= 1;
+        }
+    }
+    if (c) { while (*c == ' ' || *c == '\t') c++; if (*c) t.ty_comment = c; }
+    return &t;
+}
+struct ttyent *getttynam(const char *n)
+{
+    struct ttyent *t;
+    if (!strncmp(n, "/dev/", 5)) n += 5;
+    if (!setttyent()) return 0;
+    while ((t = getttyent()) && strcmp(n, t->ty_name)) ;
+    endttyent();
+    return t;
+}
+int isdialuptty(const char *n) { struct ttyent *t = getttynam(n); return t && t->ty_status & 4; }
+int isnettty(const char *n) { struct ttyent *t = getttynam(n); return t && t->ty_status & 8; }

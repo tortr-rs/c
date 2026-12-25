@@ -556,10 +556,6 @@ int quotactl(const char *p, int c, int id, void *a) { return fail(sys4(148, p, c
 int tcsetsid(int fd, pid_t p) { if (p != getsid(0)) { errno = EINVAL; return -1; } return ioctl(fd, 0x20007461, 0); }   /* TIOCSCTTY */
 int mac_from_text(void **l, const char *t) { (void)l; (void)t; errno = ENOSYS; return -1; }
 int mac_set_proc(const void *l) { (void)l; errno = ENOSYS; return -1; }
-void *getttynam(const char *n) { (void)n; return 0; }
-void *getttyent(void) { return 0; }
-int setttyent(void) { return 0; }
-int endttyent(void) { return 1; }
 char *__inet_ntoa(struct in_addr a) { return inet_ntoa(a); }
 const char *__inet_ntop(int af, const void *s, char *d, socklen_t n) { return inet_ntop(af, s, d, n); }
 int __inet_pton(int af, const char *s, void *d) { return inet_pton(af, s, d); }

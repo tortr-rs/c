@@ -46,7 +46,7 @@ and numbers wherever c.h has Linux's (glob, sigaction, clock, langinfo). iconv.h
 single-byte sets. dlopen gives a library its TLS, and a function that is missing is looked up again when it is called.
 Chamesle 1.0's desktop runs on it: X, Xfce, Firefox, lightdm with PAM. 606 of 608 programs of a FreeBSD desktop start
 the same on it as on FreeBSD's libc.
-Not there yet: translations of dates and sorting by language, CJK character sets, ACLs and MAC labels (none, as a file system without them), aio and mq
+Not there yet: translations of dates and sorting by language, CJK character sets, Capsicum (cap_enter succeeds but does not sandbox), ACLs and MAC labels (none, as a file system without them), aio and mq
 beyond what librt does itself, dbm, NIS, i386.
 
 c.h itself stays the libc of Chamesle's own tools. What the shared build needs is behind macros that are empty
