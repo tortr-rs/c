@@ -998,12 +998,13 @@ static void *dl_open_(const char *name, int flags)
     if ((bad = load_deps(first))) { snprintf(dl_err, sizeof dl_err, "%s: needs %s, which is not there", name, bad); drop_after(last); return 0; }
     for (need = tls_total, o = first; o; o = o->next) need += o->tlssz + o->tlsalign;
     if (need > tls_cap) { snprintf(dl_err, sizeof dl_err, "%s: no room left for its TLS", name); drop_after(last); return 0; }
-    for (o = first; o; o = o->next) if (o->tlssz) { tls_place(o); thr_tls_new(o); }
+    for (o = first; o; o = o->next) tls_place(o);
     if (dl_debug) for (o = first; o; o = o->next) fprintf(stderr, "\t%s => %s (%#lx)\n", strrchr(o->name, '/') ? strrchr(o->name, '/') + 1 : o->name, o->name, (unsigned long)o->base);
     for (o = first; o; o = o->next) relocate(o, 0);
     for (o = first; o; o = o->next) relocate(o, 1);
     for (o = first; o; o = o->next) relocate(o, 2);
     for (o = first; o; o = o->next) relocate(o, 3);
+    for (o = first; o; o = o->next) if (o->tlssz) thr_tls_new(o);     /* relocated: it can hold pointers */
     {
         struct obj *list[1024];
         int n = 0;
