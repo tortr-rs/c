@@ -795,6 +795,16 @@ struct utmpx_ *pututxline(const struct utmpx_ *in)
     if (!hit && free_ >= 0) at = free_;
     pwrite(fd, r, 197, at);
     close(fd);
+    /* and one more in the log, for last: a big-endian length and the record without its last zeros */
+    if ((fd = open("/var/log/utx.log", O_CREAT | O_WRONLY | O_APPEND | O_CLOEXEC, 0644)) >= 0) {
+        unsigned char l[199];
+        int n = 197;
+        while (n > 1 && !r[n - 1]) n--;
+        l[0] = n >> 8; l[1] = n;
+        memcpy(l + 2, r, n);
+        write(fd, l, n + 2);
+        close(fd);
+    }
     return &u;
 }
 int acl_get_brand_np(void *a, int *b) { (void)a; *b = 0; return 0; }

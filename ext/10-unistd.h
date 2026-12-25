@@ -322,6 +322,7 @@ char *ttyname(int fd)
 #ifdef __FreeBSD__
     /* FIODGNAME: no /dev/ prefix */
     struct { int len; void *buf; } a = { sizeof buf - 6, buf + 5 };
+    if (!isatty(fd)) return NULL;
 #ifdef __i386__
     if (ioctl(fd, 0x80086678, &a) < 0) return NULL;
 #else
