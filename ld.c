@@ -14,6 +14,7 @@
 #endif
 /* errno is each thread's own: c.h reaches it through __errno_location */
 #define C_TLS_ERRNO
+#define C_POSITIONAL
 int *__errno_location(void);
 #define errno (*__errno_location())
 /* malloc and stdio take a lock once a second thread exists */

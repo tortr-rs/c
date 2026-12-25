@@ -361,10 +361,6 @@ int mac_to_text(void *l, char **t) { (void)l; (void)t; errno = ENOSYS; return -1
 int mac_free(void *l) { (void)l; return 0; }
 int mac_is_present(const char *p) { (void)p; return 0; }
 
-/* iconv under libiconv-in-base's names */
-void *__bsd_iconv_open(const char *t, const char *f) { return iconv_open(t, f); }
-size_t __bsd_iconv(void *cd, char **in, size_t *inl, char **out, size_t *outl) { return iconv(cd, in, inl, out, outl); }
-int __bsd_iconv_close(void *cd) { return iconv_close(cd); }
 
 /* ---- fts: no chdir, fts_accpath is the full path ---- */
 

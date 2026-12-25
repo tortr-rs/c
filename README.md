@@ -12,8 +12,8 @@ i386-unknown-freebsd15.0, or natively on FreeBSD); an i386 build runs on 32 and 
 c.h is made from c.core.h and ext/*.h by ./build.sh (with python3, or python3.12 on FreeBSD), which also builds c.o for programs of several files
 (include c.h with C_DECLS_ONLY defined and link c.o). include/ has the usual header names, all pointing at c.h.
 
-libc-chamesle.so (an experiment, not used by the system)
----------------------------------------------------------
+libc-chamesle.so, the libc of Chamesle's system
+----------------------------------------------
 
     ./build-so.sh
 
@@ -40,10 +40,14 @@ less, make, cc (clang compiles), openssl and s_client, ssh -V, jq, curl over htt
 --version, btop --version (libc++), fzf (Go with cgo), and C and C++ tests of threads, TLS, exceptions and stdio.
 Local time follows TZ or /etc/localtime: zone files and POSIX rules, with tm_gmtoff and tm_zone (python3.12's time
 module runs).
-fbsd2.h has kqueue, inotify, timerfd, memfd and shared memory, contexts, spawn, named semaphores, wide strings, and the
-long double, complex and Bessel functions of libm (long double ones on x87, their last digit is not promised).
-Not there yet: locales past C and UTF-8, ACLs and MAC labels (none, as a file system without them), aio and mq
-beyond what librt does itself, open_memstream, dbm, NIS, i386.
+fbsd2.h to fbsd4.h have the rest of what FreeBSD's programs ask for: kqueue, inotify, timerfd, contexts, spawn, wide
+strings, libm's odd ones, fstab, login.conf, interfaces, the resolver, wordexp, open_memstream; and FreeBSD's structs
+and numbers wherever c.h has Linux's (glob, sigaction, clock, langinfo). iconv.h converts the Unicode forms and 35
+single-byte sets. dlopen gives a library its TLS, and a function that is missing is looked up again when it is called.
+Chamesle 1.0's desktop runs on it: X, Xfce, Firefox, lightdm with PAM. 606 of 608 programs of a FreeBSD desktop start
+the same on it as on FreeBSD's libc.
+Not there yet: translations of dates and sorting by language, CJK character sets, ACLs and MAC labels (none, as a file system without them), aio and mq
+beyond what librt does itself, dbm, NIS, i386.
 
 c.h itself stays the libc of Chamesle's own tools. What the shared build needs is behind macros that are empty
 otherwise (C_GLIBC_FILE, C_FBSD_FILE, C_TLS_ERRNO, C_LOCK, C_FSYNC, C_NO_START): mag, rifle and reach build as before.

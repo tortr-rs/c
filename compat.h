@@ -1166,21 +1166,7 @@ static void twalk_(const struct tnode_ *n, void (*a)(const void *, int, int), in
 }
 void twalk(const void *root, void (*a)(const void *, int, int)) { twalk_(root, a, 0); }
 
-/* iconv: only UTF-8 to UTF-8 (and ASCII), anything else says it cannot */
-void *iconv_open(const char *to, const char *from)
-{
-    int ok = (!strcasecmp(to, "UTF-8") || !strcasecmp(to, "ASCII")) && (!strcasecmp(from, "UTF-8") || !strcasecmp(from, "ASCII"));
-    if (!ok) { errno = EINVAL; return (void *)-1; }
-    return (void *)1;
-}
-size_t iconv(void *cd, char **in, size_t *inl, char **out, size_t *outl)
-{
-    (void)cd;
-    if (!in || !*in) return 0;
-    while (*inl) { if (!*outl) { errno = E2BIG; return (size_t)-1; } *(*out)++ = *(*in)++; (*inl)--; (*outl)--; }
-    return 0;
-}
-int iconv_close(void *cd) { (void)cd; return 0; }
+#include "iconv.h"
 void mtrace(void) {}
 int dladdr1(const void *a, Dl_info *i, void **e, int f) { (void)e; (void)f; return dladdr(a, i); }
 void *_dl_find_object(void *pc, void *r) { (void)pc; (void)r; return (void *)-1; }

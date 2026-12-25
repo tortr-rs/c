@@ -635,3 +635,15 @@ int __b64_pton(const char *s, unsigned char *d, size_t dl)
     }
     return (k + pad) % 4 || pad > 2 ? -1 : (int)o;
 }
+
+/* wide scanf: the text and the format in UTF-8, what %ls and %lc give back is c_scan's business */
+int vswscanf(const wchar_t *s, const wchar_t *f, va_list ap)
+{
+    size_t n = wcslen(s) * 4 + 1, m = wcslen(f) * 4 + 1;
+    char *a = malloc(n), *b = malloc(m);
+    int r = -1;
+    if (a && b && wcstombs(a, s, n) != (size_t)-1 && wcstombs(b, f, m) != (size_t)-1) r = vsscanf(a, b, ap);
+    free(a); free(b);
+    return r;
+}
+int swscanf(const wchar_t *s, const wchar_t *f, ...) { va_list ap; int r; va_start(ap, f); r = vswscanf(s, f, ap); va_end(ap); return r; }

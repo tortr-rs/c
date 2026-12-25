@@ -1805,8 +1805,25 @@ static int fmt_float(char *b, long double v, int prec, char conv, int alt)
     b[n] = 0;
     return n;
 }
+#ifdef C_POSITIONAL
+/* %2$s: the arguments are read in their order, then laid out in the format's, all of them on a made-up stack */
+static int format_pos(struct out *o, const char *fmt, va_list ap);
+static int c_is_pos(const char *f)
+{
+    for (; (f = strchr(f, '%')); f++) {
+        const char *d = f + 1;
+        while (*d >= '0' && *d <= '9') d++;
+        if (d > f + 1 && *d == '$') return 1;
+        if (*++f == 0) break;
+    }
+    return 0;
+}
+#endif
 static int format(struct out *o, const char *fmt, va_list ap)
 {
+#ifdef C_POSITIONAL
+    if (c_is_pos(fmt)) return format_pos(o, fmt, ap);
+#endif
     for (; *fmt; fmt++) {
         if (*fmt != '%') { out_c(o, *fmt); continue; }
         int left = 0, plus = 0, space = 0, alt = 0, zero = 0, width = 0, prec = -1, size = 0;
@@ -1915,6 +1932,64 @@ static int format(struct out *o, const char *fmt, va_list ap)
     }
     return o->len;
 }
+#ifdef C_POSITIONAL
+static int format_pos(struct out *o, const char *fmt, va_list ap)
+{
+    enum { MAXA = 64 };
+    char ty[MAXA + 1] = { 0 }, *nf = malloc(strlen(fmt) + 1), *w = nf;
+    union { long long i; double d; long double l; } val[MAXA + 1];
+    int use[MAXA * 3], nu = 0, top = 0, i, r;
+    _Alignas(16) char stack[MAXA * 3 * 16];
+    size_t off = 0;
+    va_list v, made;
+    const char *f = fmt;
+    if (!nf) return -1;
+    while (*f) {
+        int n = 0, sz = 0, a;
+        char t;
+        if (*f != '%') { *w++ = *f++; continue; }
+        if (f[1] == '%') { *w++ = *f++; *w++ = *f++; continue; }
+        *w++ = *f++;
+        for (a = 0; *f >= '0' && *f <= '9'; f++) a = a * 10 + *f - '0';
+        if (*f != '$' || a < 1 || a > MAXA) { free(nf); errno = EINVAL; return -1; }
+        f++;
+        n = a;
+        while (*f && strchr("-+ #0'123456789.*", *f)) {
+            if (*f != '*') { *w++ = *f++; continue; }
+            *w++ = *f++;            /* *N$: a width or a precision among the arguments */
+            for (a = 0; *f >= '0' && *f <= '9'; f++) a = a * 10 + *f - '0';
+            if (*f != '$' || a < 1 || a > MAXA || nu >= MAXA * 3 - 1) { free(nf); errno = EINVAL; return -1; }
+            f++;
+            ty[a] = 'i'; use[nu++] = a; if (a > top) top = a;
+        }
+        while (*f && strchr("hlqjztL", *f)) { if (*f == 'l') sz++; else if (*f == 'L') sz = 9; else if (*f != 'h') sz = 2; *w++ = *f++; }
+        t = *f;
+        if (!t) break;
+        *w++ = *f++;
+        ty[n] = strchr("aAeEfFgG", t) ? sz == 9 ? 'L' : 'd' : strchr("spnS", t) || sz ? 'l' : 'i';
+        if (nu < MAXA * 3 - 1) use[nu++] = n;
+        if (n > top) top = n;
+    }
+    *w = 0;
+    va_copy(v, ap);
+    for (i = 1; i <= top; i++) switch (ty[i]) {
+        case 'd': val[i].d = va_arg(v, double); break;
+        case 'L': val[i].l = va_arg(v, long double); break;
+        case 'i': case 0: val[i].i = va_arg(v, int); break;
+        default: val[i].i = va_arg(v, long long);
+    }
+    va_end(v);
+    for (i = 0; i < nu; i++) {
+        if (ty[use[i]] == 'L') { off = (off + 15) & ~15UL; memcpy(stack + off, &val[use[i]].l, 16); off += 16; }
+        else { memcpy(stack + off, &val[use[i]], 8); off += 8; }
+    }
+    /* the ABI's va_list with its registers used up: everything comes from the stack */
+    { struct { unsigned gp, fp; void *ov, *reg; } m = { 48, 176, stack, NULL }; memcpy(&made, &m, sizeof m); }
+    r = format(o, nf, made);
+    free(nf);
+    return r;
+}
+#endif
 int vsnprintf(char *buf, size_t cap, const char *fmt, va_list ap)
 {
     struct out o = { buf, cap, 0, NULL };
@@ -1938,25 +2013,52 @@ __attribute__((noreturn)) void abort(void) { fputs("abort\n", stderr); _exit(134
 
 /* ---- paths ---- */
 /* the absolute path, with . and .. taken out (links aren't followed, there are none to follow here) */
+/* every link on the way is followed; what is not there is an error, ENOENT */
 char *realpath(const char *path, char *out)
 {
-    char tmp[PATH_MAX], *r = out ? out : malloc(PATH_MAX), *p, *seg;
-    size_t n = 0;
-    if (!r) return NULL;
-    if (path[0] == '/') strcpy(tmp, path);
-    else { if (!getcwd(tmp, sizeof tmp)) return NULL; strcat(tmp, "/"); strcat(tmp, path); }
+    char *r, *left, *seg, *p;
+    size_t n = 0, cap = strlen(path) + PATH_MAX + 2;
+    int links = 0;
+    struct stat st;
+    if (!*path) { errno = ENOENT; return NULL; }
+    r = malloc(PATH_MAX); left = malloc(cap);
+    if (!r || !left) goto fail;
     r[0] = 0;
-    for (p = tmp; *p; ) {
+    if (*path != '/') { if (!getcwd(r, PATH_MAX)) goto fail; n = strcmp(r, "/") ? strlen(r) : 0; }
+    strcpy(left, path);
+    for (p = left; *p; ) {
+        size_t l;
         while (*p == '/') p++;
-        seg = p;
-        while (*p && *p != '/') p++;
-        size_t l = p - seg;
-        if (l == 0 || (l == 1 && seg[0] == '.')) continue;
-        if (l == 2 && seg[0] == '.' && seg[1] == '.') { while (n && r[--n] != '/'); r[n] = 0; continue; }
-        r[n++] = '/'; memcpy(r + n, seg, l); n += l; r[n] = 0;
+        for (seg = p; *p && *p != '/'; p++) ;
+        l = p - seg;
+        if (!l || (l == 1 && seg[0] == '.')) { if (*p && n && (r[n] = 0, stat(r, &st)) == 0 && !S_ISDIR(st.st_mode)) { errno = ENOTDIR; goto fail; } continue; }
+        if (l == 2 && seg[0] == '.' && seg[1] == '.') { while (n && r[--n] != '/') ; r[n] = 0; continue; }
+        if (n + l + 2 > PATH_MAX) { errno = ENAMETOOLONG; goto fail; }
+        r[n] = '/'; memcpy(r + n + 1, seg, l); r[n + 1 + l] = 0;
+        if (lstat(r, &st) < 0) goto fail;
+        if (S_ISLNK(st.st_mode)) {
+            char *nl;
+            ssize_t k;
+            if (++links > 32) { errno = ELOOP; goto fail; }
+            if (!(nl = malloc(PATH_MAX + strlen(p) + 2))) goto fail;
+            if ((k = readlink(r, nl, PATH_MAX - 1)) < 0) { free(nl); goto fail; }
+            strcpy(nl + k, p);
+            free(left); left = p = nl;
+            if (*nl == '/') n = 0;
+            r[n] = 0;
+            continue;
+        }
+        if (*p && !S_ISDIR(st.st_mode)) { errno = ENOTDIR; goto fail; }
+        n += l + 1;
     }
+    r[n] = 0;
     if (!n) strcpy(r, "/");
+    free(left);
+    if (out) { strcpy(out, r); free(r); return out; }
     return r;
+fail:
+    { int e = errno; free(r); free(left); errno = e; }
+    return NULL;
 }
 
 /* ---- tcc's helper for va_arg ----
