@@ -3309,6 +3309,8 @@ static char *c_field(char **p)
 static struct passwd *c_getpw(const char *name, long id)
 {
     static struct passwd pw; static char line[2048];
+    char want[256];
+    if (name) name = strncpy(want, name, sizeof want - 1), want[sizeof want - 1] = 0;    /* it may be the last answer's */
     FILE *f = NULL;
     int full = 0;
 #ifdef __FreeBSD__
@@ -3353,6 +3355,8 @@ struct passwd *getpwuid(uid_t uid)
 static struct group *c_getgr(const char *name, long id)
 {
     static struct group gr; static char line[8192]; static char *mem[512];
+    char want[256];
+    if (name) name = strncpy(want, name, sizeof want - 1), want[sizeof want - 1] = 0;    /* it may be the last answer's */
     FILE *f = fopen("/etc/group", "r");
     if (!f) return NULL;
     while (fgets(line, sizeof line, f)) {
