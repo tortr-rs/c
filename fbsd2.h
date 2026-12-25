@@ -344,6 +344,7 @@ float nextafterf(float x, float y)
     if ((x < y) == (x > 0)) u.i++; else u.i--;
     return u.f;
 }
+float nearbyintf(float x) { return rintf(x); }
 F1(asinh) F1(acosh) F1(atanh) F1(erf)
 long double fmodl(long double x, long double y)
 {
@@ -486,3 +487,8 @@ long double cabsl(zl z) { return sqrtl(RE z * RE z + IM z * IM z); }
 zl cexpl(zl z) { return cexp(z); }
 zl clogl(zl z) { return clog(z); }
 zl csqrtl(zl z) { return csqrt(z); }
+
+/* one generator whatever state it is given: the caller's array only remembers which seed */
+static char *rnd_st;
+char *initstate(unsigned seed, char *st, size_t n) { char *o = rnd_st; (void)n; srandom(seed); rnd_st = st; return o; }
+char *setstate(char *st) { char *o = rnd_st; rnd_st = st; return o; }

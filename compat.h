@@ -446,7 +446,7 @@ int initgroups(const char *user, gid_t g)
     gid_t gs[256];
     int n = 256;
     if (getgrouplist(user, g, gs, &n) < 0) n = 256;
-    return fail(sys2(116, n, (long)gs));
+    return setgroups(n, gs);
 }
 struct spwd { char *sp_namp, *sp_pwdp; long sp_lstchg, sp_min, sp_max, sp_warn, sp_inact, sp_expire; unsigned long sp_flag; };
 int getspnam_r(const char *name, struct spwd *sp, char *buf, size_t n, struct spwd **res)
@@ -573,7 +573,14 @@ struct mallinfo { int arena, ordblks, smblks, hblks, hblkhd, usmblks, fsmblks, u
 struct mallinfo mallinfo(void) { struct mallinfo m; memset(&m, 0, sizeof m); return m; }
 struct mallinfo mallinfo2(void) { return mallinfo(); }
 int mallopt(int p, int v) { (void)p; (void)v; return 1; }
-size_t malloc_usable_size(void *p) { (void)p; return 0; }
+/* sqlite and jemalloc's users size their tables by it. 1 in the size's place is posix_memalign's, the block's start after it */
+size_t malloc_usable_size(void *p)
+{
+    char *h = (char *)p - 16;
+    if (!p) return 0;
+    if (*(size_t *)h == 1) { char *b = *(char **)(h + 8); return b + malloc_usable_size(b) - (char *)p; }
+    return *(size_t *)h - 16;
+}
 int __register_atfork(void (*a)(void), void (*b)(void), void (*c)(void), void *d) { (void)a; (void)b; (void)c; (void)d; return 0; }
 
 /* ---- second round: what GNU's tools, curl, git, python and their libraries reached for ---- */
@@ -868,7 +875,9 @@ static char *no_alias[1];
 static struct protoent_ protos[] = { { "ip", no_alias, 0 }, { "icmp", no_alias, 1 }, { "tcp", no_alias, 6 }, { "udp", no_alias, 17 }, { "ipv6", no_alias, 41 }, { "icmpv6", no_alias, 58 } };
 void *getprotobyname(const char *n) { size_t i; for (i = 0; i < sizeof protos / sizeof *protos; i++) if (!strcmp(protos[i].p_name, n)) return &protos[i]; return 0; }
 void *getprotobynumber(int p) { size_t i; for (i = 0; i < sizeof protos / sizeof *protos; i++) if (protos[i].p_proto == p) return &protos[i]; return 0; }
+#ifndef __FreeBSD__
 void *getservbyport(int p, const char *pr) { (void)p; (void)pr; return 0; }
+#endif
 #ifndef __FreeBSD__
 char *if_indextoname(unsigned i, char *n)
 {
@@ -901,9 +910,15 @@ void *__res_state(void) { return __res_state_buf; }
 int __res_init(void) { return 0; }
 int __res_ninit(void *s) { (void)s; return 0; }
 void __res_nclose(void *s) { (void)s; }
+#ifndef __FreeBSD__
 int res_query(const char *d, int c, int t, unsigned char *a, int al) { (void)d; (void)c; (void)t; (void)a; (void)al; h_errno = 3; return -1; }
+#endif
+#ifndef __FreeBSD__
 int res_nsearch(void *s, const char *d, int c, int t, unsigned char *a, int al) { (void)s; return res_query(d, c, t, a, al); }
+#endif
+#ifndef __FreeBSD__
 int dn_expand(const unsigned char *m, const unsigned char *e, const unsigned char *c, char *d, int l) { (void)m; (void)e; (void)c; (void)d; (void)l; return -1; }
+#endif
 
 /* semaphores, on a futex */
 static long futex(volatile int *a, int op, int v, const struct timespec *t, int v3);
@@ -931,7 +946,6 @@ int sem_clockwait(sem_t_ *s, int c, const struct timespec *t) { (void)c; return 
 /* pthread attributes and names: one thread, so they keep what they are told */
 int pthread_attr_setscope(void *a, int s) { (void)a; (void)s; return 0; }
 #ifdef __FreeBSD__
-int pthread_attr_get_np(unsigned long t, void *a) { (void)t; (void)a; return 0; }
 int pthread_attr_init(void *a);
 int pthread_getattr_np(unsigned long t, void *a) { (void)t; return pthread_attr_init(a); }
 #else

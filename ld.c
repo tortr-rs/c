@@ -19,7 +19,7 @@ int *__errno_location(void);
 /* malloc and stdio take a lock once a second thread exists */
 void c_rlock(volatile int *l);
 void c_runlock(volatile int *l);
-static volatile int c_heap_lock[3], c_stdio_lock[3], c_tz_lock[3];
+static volatile int c_heap_lock[3], c_stdio_lock[3], c_tz_lock[3], c_dl_lock[3], c_thr_lock[3];
 #define C_LOCK(l) c_rlock(l)
 #ifdef __FreeBSD__
 /* inline feof_unlocked and co read _flags and _file */
@@ -87,10 +87,18 @@ static void memst_sync(struct FILE *), memst_close(struct FILE *);
 #define C_FFLUSHED(f) memst_sync(f)
 #define C_FCLOSED(f) memst_close(f)
 #endif
+#ifdef __FreeBSD__
+#define getservbyname c_getservbyname      /* c.h knows no /etc/services */
+#define uname c_uname        /* the exported one is FreeBSD's first, of 32-byte names */
+#endif
 #define in6addr_any c_in6_any      /* c.h's are static, fbsd2.h exports the names */
 #define in6addr_loopback c_in6_loopback
 #include "c.h"
 #undef in6addr_any
+#ifdef __FreeBSD__
+#undef uname
+#undef getservbyname
+#endif
 #undef in6addr_loopback
 #undef dlopen
 #undef dlsym
@@ -198,6 +206,7 @@ struct obj {
     uintptr_t relro, relrosz;
     void *tlsimg;
     size_t tlsfsz, tlssz, tlsalign, tlsoff;
+    unsigned long dev, ino;
     char *runpath;
     uint16_t *versym;
     char *verneed;
@@ -209,9 +218,10 @@ static struct obj self_obj, main_obj, *objs, *objs_last;
 static int musl_abi;
 static long *auxv_p;
 static uintptr_t tp_addr;
-static size_t tls_total, tls_maxalign = 16;
+static size_t tls_total, tls_maxalign = 64, tls_cap;   /* tls_cap: what every thread has, with room for what dlopen brings */
+#define TLS_ROOM (128 << 10)
 static int tls_count;
-static struct obj *tls_mods[64];
+static struct obj *tls_mods[256];
 static char dl_err[256];
 #ifdef __FreeBSD__
 static const char *const libc_names[] = { "libc.so.7", "libsys.so.7", "libthr.so.3", "libm.so.5", "ld-elf.so.1", "libpthread.so", "libthr.so", "libm.so", "libsys.so",
@@ -517,14 +527,17 @@ static int is_libc(const char *n)
     return 0;
 }
 
+static int dl_fd = -1;          /* fdlopen's file, for the next map_file */
 static struct obj *map_file(const char *path)
 {
+    struct stat fst;
     unsigned char buf[4096];
     Ehdr *eh = (Ehdr *)buf;
     Phdr *ph;
     uintptr_t lo = ~(uintptr_t)0, hi = 0, base;
     struct obj *o;
-    int fd = open(path, O_RDONLY), i;
+    int fd = dl_fd >= 0 ? dup(dl_fd) : open(path, O_RDONLY), i;
+    dl_fd = -1;                 /* its dependencies are files again */
     if (fd < 0) return 0;
     if (pread(fd, buf, sizeof buf, 0) < (ssize_t)sizeof(Ehdr) || memcmp(buf, "\177ELF", 4) || buf[4] != 2 || eh->e_machine != 62
         || eh->e_phoff + (size_t)eh->e_phnum * sizeof(Phdr) > sizeof buf) { close(fd); return 0; }
@@ -560,8 +573,10 @@ static struct obj *map_file(const char *path)
         }
         mprotect((void *)start, ((fend + 4095) & ~4095UL) - start, prot);
     }
+    if (fstat(fd, &fst) < 0) fst.st_ino = 0;
     close(fd);
     o = calloc(1, sizeof *o);
+    o->dev = fst.st_dev; o->ino = fst.st_ino;
     o->base = base;
     o->name = strdup(path);
     o->phnum = eh->e_phnum;
@@ -618,6 +633,9 @@ static struct obj *find_lib(const char *name, struct obj *by)
 }
 
 static void append(struct obj *o) { if (objs_last) objs_last->next = o; else objs = o; objs_last = o; o->next = 0; }
+/* a dlopen that failed takes what it had added off the list again */
+static void drop_after(struct obj *last) { last->next = 0; objs_last = last; }
+static void thr_tls_new(struct obj *o);
 static int listed(struct obj *x) { struct obj *o; for (o = objs; o; o = o->next) if (o == x) return 1; return 0; }
 
 /* every DT_NEEDED, breadth first from o; returns 0 or the name that could not be found */
@@ -646,7 +664,7 @@ static const char *load_deps(struct obj *from)
 static void tls_place(struct obj *o)
 {
     if (!o->tlssz) return;
-    if (tls_count >= 63) die_("too many objects with TLS", 0);
+    if (tls_count >= 255) die_("too many objects with TLS", 0);
     o->tlsid = ++tls_count;
     tls_mods[o->tlsid] = o;
     if (o->tlsalign > tls_maxalign) tls_maxalign = o->tlsalign;
@@ -665,10 +683,10 @@ static void set_fs(uintptr_t tp) { sys2(158, 0x1002, tp); }     /* arch_prctl(AR
 #endif
 static void tls_setup(const unsigned char *rnd)
 {
-    size_t tcb = TCB_SIZE, size = tls_total + tls_maxalign + tcb;
+    size_t tcb = TCB_SIZE, size = (tls_cap = tls_total + TLS_ROOM) + tls_maxalign + tcb;
     char *m = mmap(0, (size + 4095) & ~4095UL, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     struct obj *o;
-    uintptr_t tp = ((uintptr_t)m + tls_total + tls_maxalign - 1) & ~(tls_maxalign - 1);
+    uintptr_t tp = ((uintptr_t)m + tls_cap + tls_maxalign - 1) & ~(tls_maxalign - 1);
     uintptr_t *t = (uintptr_t *)tp;
     t[0] = tp;                       /* glibc and musl: the thread pointer points at itself */
     t[2] = tp;                       /* glibc's self */
@@ -682,8 +700,10 @@ static void tls_setup(const unsigned char *rnd)
 typedef struct { unsigned long mod, off; } tls_index;
 void *__tls_get_addr(tls_index *ti)
 {
-    struct obj *o = ti->mod < 64 ? tls_mods[ti->mod] : 0;
-    return o ? (char *)tp_addr - o->tlsoff + ti->off : 0;
+    struct obj *o = ti->mod < 256 ? tls_mods[ti->mod] : 0;
+    uintptr_t tp;
+    __asm__("mov %%fs:0,%0" : "=r"(tp));
+    return o ? (char *)tp - o->tlsoff + ti->off : 0;
 }
 
 /* ---- constructors and destructors ---- */
@@ -692,11 +712,20 @@ static int run_argc;
 extern char *__progname;
 static char **run_argv;
 
+static struct obj *ran[1024];     /* in the order they started */
+static int nran;
 static void obj_init(struct obj *o)
 {
     size_t i;
+    Dyn *d;
     if (o->inited || o->self) return;
     o->inited = 1;
+    for (d = o->dyn; d && d->d_tag; d++) if (d->d_tag == DT_NEEDED) {       /* what it needs starts first */
+        const char *n = o->str + d->d_val;
+        struct obj *l;
+        for (l = objs; l; l = l->next) { const char *b = strrchr(l->name, '/'); if (!strcmp(b ? b + 1 : l->name, n)) { if (!l->main) obj_init(l); break; } }
+    }
+    if (nran < 1024) ran[nran++] = o;
     if (o->init) ((void (*)(int, char **, char **))o->init)(run_argc, run_argv, environ);
     for (i = 0; i < o->ninit; i++) {
         uintptr_t f = ((uintptr_t *)o->initarr)[i];
@@ -706,16 +735,11 @@ static void obj_init(struct obj *o)
 
 static void fini_all(void)
 {
-    struct obj *list[256], *o;
-    int n = 0, i;
     size_t k;
-    for (o = objs; o && n < 256; o = o->next) list[n++] = o;
-    for (i = 0; i < n; i++) {        /* the program first, then the libraries: the reverse of how they started */
-        o = list[i];
-        if (!o->inited || o->self) continue;
+    while (nran > 0) {              /* the reverse of how they started */
+        struct obj *o = ran[--nran];
         for (k = o->nfini; k > 0; k--) { uintptr_t f = ((uintptr_t *)o->finiarr)[k - 1]; if (f && f != (uintptr_t)-1) ((void (*)(void))f)(); }
         if (o->fini) ((void (*)(void))o->fini)();
-        o->inited = 0;
     }
 }
 
@@ -839,9 +863,9 @@ __attribute__((used)) struct start _dl_start_c(long *sp)
     run_argc = argc;
     run_argv = argv;
     {   /* the libraries' constructors, the ones furthest from the program first */
-        struct obj *list[256];
+        struct obj *list[1024];
         int n = 0;
-        for (o = objs; o && n < 256; o = o->next) if (!o->main) list[n++] = o;
+        for (o = objs; o && n < 1024; o = o->next) if (!o->main) list[n++] = o;
         while (n--) obj_init(list[n]);
     }
 #ifdef __FreeBSD__
@@ -887,43 +911,109 @@ int __libc_start_main(int (*main)(int, char **, char **), int argc, char **argv,
 
 /* ---- dlopen and friends, on the same loader ---- */
 
-#define RTLD_DEFAULT ((void *)0)
 #define RTLD_NEXT ((void *)-1)
+#ifdef __FreeBSD__
+#define RTLD_DEFAULT ((void *)-2)
+#define RTLD_SELF ((void *)-3)
+#define RTLD_NOLOAD_ 0x2000
+#else
+#define RTLD_DEFAULT ((void *)0)
+#define RTLD_SELF ((void *)-3)
+#define RTLD_NOLOAD_ 4
+#endif
 
-void *dlopen(const char *name, int flags)
+static void *dl_open_(const char *name, int flags)
 {
-    struct obj *o, *first;
+    struct obj *o, *first, *last;
+    size_t need;
     const char *bad;
     (void)flags;
     if (!name) return &main_obj;
     if (is_libc(name)) return &self_obj;
     for (o = objs; o; o = o->next) { const char *b = strrchr(o->name, '/'), *nb = strrchr(name, '/'); if (!strcmp(b ? b + 1 : o->name, nb ? nb + 1 : name)) { o->refs++; return o; } }
+    if (flags & RTLD_NOLOAD_) { snprintf(dl_err, sizeof dl_err, "%s: not loaded", name); return 0; }
     if (!(o = find_lib(name, &main_obj))) { snprintf(dl_err, sizeof dl_err, "%s: cannot open it", name); return 0; }
-    if (o->tlssz) { snprintf(dl_err, sizeof dl_err, "%s: has TLS, which dlopen here cannot give it yet", name); return 0; }
+    for (first = objs; first; first = first->next) if (first->ino && first->ino == o->ino && first->dev == o->dev) { first->refs++; return first; }     /* by another name */
     first = o;
+    for (last = objs; last->next; last = last->next) ;
     append(o);
-    if ((bad = load_deps(first))) { snprintf(dl_err, sizeof dl_err, "%s: needs %s, which is not there", name, bad); return 0; }
+    if ((bad = load_deps(first))) { snprintf(dl_err, sizeof dl_err, "%s: needs %s, which is not there", name, bad); drop_after(last); return 0; }
+    for (need = tls_total, o = first; o; o = o->next) need += o->tlssz + o->tlsalign;
+    if (need > tls_cap) { snprintf(dl_err, sizeof dl_err, "%s: no room left for its TLS", name); drop_after(last); return 0; }
+    for (o = first; o; o = o->next) if (o->tlssz) { tls_place(o); thr_tls_new(o); }
     for (o = first; o; o = o->next) relocate(o, 0);
     for (o = first; o; o = o->next) relocate(o, 1);
     for (o = first; o; o = o->next) relocate(o, 2);
     for (o = first; o; o = o->next) relocate(o, 3);
     {
-        struct obj *list[256];
+        struct obj *list[1024];
         int n = 0;
-        for (o = first; o && n < 256; o = o->next) list[n++] = o;
+        for (o = first; o && n < 1024; o = o->next) list[n++] = o;
         while (n--) obj_init(list[n]);
     }
     first->refs++;
     return first;
 }
 
+void *dlopen(const char *name, int flags) { void *r; C_LOCK(c_dl_lock); r = dl_open_(name, flags); C_UNLOCK(c_dl_lock); return r; }
+#ifdef __FreeBSD__
+/* the file is already open: PAM checks its modules' owners first. the name is only for the messages */
+void *fdlopen(int fd, int flags)
+{
+    char n[32];
+    void *r;
+    if (fd < 0) return dlopen(0, flags);
+    C_LOCK(c_dl_lock);
+    snprintf(n, sizeof n, "/dev/fd/%d", dl_fd = fd);
+    r = dl_open_(n, flags);
+    dl_fd = -1;
+    if (r) { struct obj *o = r; char *so = 0; Dyn *d; for (d = o->dyn; d && d->d_tag; d++) if (d->d_tag == 14) so = o->str + d->d_val; o->name = strdup(so ? so : ""); }
+    C_UNLOCK(c_dl_lock);
+    return r;
+}
+#endif
+
+/* the object an address is in: the one with the highest base under it */
+static struct obj *obj_at(uintptr_t a)
+{
+    struct obj *o, *r = 0;
+    for (o = objs; o; o = o->next) if (o->base <= a && (!r || o->base > r->base)) r = o;
+    return r;
+}
+/* in o, then in what it needs, breadth first */
+static Sym *sym_tree(struct obj *o, const char *name, struct obj **def)
+{
+    struct obj *q[512], *l;
+    uint32_t gh = gnu_hash(name), sh = sysv_hash(name);
+    int n = 0, i, k;
+    for (q[n++] = o, i = 0; i < n; i++) {
+        Dyn *d;
+        Sym *s = obj_sym(q[i], name, gh, sh);
+        if (s) { *def = q[i]; return s; }
+        for (d = q[i]->dyn; d && d->d_tag && !q[i]->self; d++) if (d->d_tag == DT_NEEDED) {
+            const char *nm = q[i]->str + d->d_val;
+            if (is_libc(nm)) l = &self_obj;
+            else for (l = objs; l; l = l->next) { const char *b = strrchr(l->name, '/'); if (!strcmp(b ? b + 1 : l->name, nm)) break; }
+            for (k = 0; l && k < n; k++) if (q[k] == l) break;
+            if (l && k == n && n < 512) q[n++] = l;
+        }
+    }
+    return 0;
+}
 void *dlsym(void *h, const char *name)
 {
-    struct obj *def;
-    Sym *s;
-    if (h == RTLD_DEFAULT || h == RTLD_NEXT || h == &main_obj) s = lookup(name, 0, &def);
-    else { def = h; s = obj_sym(def, name, gnu_hash(name), sysv_hash(name)); }
+    struct obj *def = 0, *o;
+    Sym *s = 0;
+    if (h == RTLD_NEXT || h == RTLD_SELF) {
+        if (!(o = obj_at((uintptr_t)__builtin_return_address(0)))) o = objs;
+        for (o = h == RTLD_NEXT && o ? o->next : o; o && !s; o = o->next) if ((s = obj_sym(o, name, gnu_hash(name), sysv_hash(name)))) def = o;
+    } else if (!h || h == RTLD_DEFAULT || h == &main_obj) s = lookup(name, 0, &def);
+    else s = sym_tree(h, name, &def);
     if (!s) { snprintf(dl_err, sizeof dl_err, "%s: no such symbol", name); return 0; }
+    if (ELF_ST_TYPE(s->st_info) == STT_TLS) { tls_index ti = { def->tlsid, s->st_value }; return __tls_get_addr(&ti); }
+#ifdef __FreeBSD__
+    if (ELF_ST_TYPE(s->st_info) == 10) return (void *)ifunc(def->base + s->st_value);
+#endif
     return (void *)(def->base + s->st_value);
 }
 

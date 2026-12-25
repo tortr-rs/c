@@ -1812,7 +1812,7 @@ static int format(struct out *o, const char *fmt, va_list ap)
         int left = 0, plus = 0, space = 0, alt = 0, zero = 0, width = 0, prec = -1, size = 0;
         for (;; fmt++) {
             if (fmt[1] == '-') left = 1; else if (fmt[1] == '+') plus = 1; else if (fmt[1] == ' ') space = 1;
-            else if (fmt[1] == '#') alt = 1; else if (fmt[1] == '0') zero = 1; else break;
+            else if (fmt[1] == '#') alt = 1; else if (fmt[1] == '0') zero = 1; else if (fmt[1] != '\'') break;     /* no grouping in C and UTF-8 */
         }
         fmt++;
         if (*fmt == '*') { width = va_arg(ap, int); if (width < 0) { left = 1; width = -width; } fmt++; }
@@ -1892,6 +1892,12 @@ static int format(struct out *o, const char *fmt, va_list ap)
             continue;
         }
         case '%': b[0] = '%'; len = 1; break;
+        case 'n': {             /* how much so far */
+            void *w = va_arg(ap, void *);
+            if (size == -2) *(signed char *)w = o->len; else if (size == -1) *(short *)w = o->len;
+            else if (size == 0) *(int *)w = o->len; else *(long long *)w = o->len;
+            continue;
+        }
         default: out_c(o, '%'); out_c(o, *fmt); continue;
         }
         out_field(o, "", s, len, width, left, 0);

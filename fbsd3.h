@@ -246,3 +246,173 @@ static void memst_close(FILE *f)
     memst_sync(f);
     for (p = &memsts; (m = *p); p = &m->next) if (m->f == f) { *p = m->next; free(m); return; }
 }
+
+/* where a thread's stack is: a javascript engine watches it */
+int pthread_attr_get_np(unsigned long th, void *a)
+{
+    struct thr *t = THR(th);
+    if (th == tp_addr) {
+        unsigned long top = 0;
+        size_t l = sizeof top;
+        struct rlimit r;
+        if (sysctlbyname("kern.usrstack", &top, &l, 0, 0) < 0 || getrlimit(RLIMIT_STACK, &r) < 0) return EINVAL;
+        TA(a)->stacksize = r.rlim_cur; TA(a)->stackaddr = (char *)top - r.rlim_cur;
+    } else { TA(a)->stacksize = t->stacksz; TA(a)->stackaddr = (char *)t->map + 4096; }
+    TA(a)->detach = t->state == 1;
+    return 0;
+}
+
+/* ---- the resolver: one question to each name server of resolv.conf, the raw answer back ---- */
+
+int __dn_skipname(const unsigned char *p, const unsigned char *e)
+{
+    const unsigned char *s = p;
+    while (p < e) { if (!*p) return p + 1 - s; if ((*p & 0xc0) == 0xc0) return p + 2 <= e ? p + 2 - s : -1; p += *p + 1; }
+    return -1;
+}
+int __dn_expand(const unsigned char *m, const unsigned char *e, const unsigned char *c, char *d, int l)
+{
+    const unsigned char *p = c;
+    int used = -1, hops = 0, n = 0, i;
+    if (l < 1) return -1;
+    while (p < e && *p) {
+        if ((*p & 0xc0) == 0xc0) {
+            if (p + 2 > e || ++hops > 64) return -1;
+            if (used < 0) used = p + 2 - c;
+            p = m + ((p[0] & 0x3f) << 8 | p[1]);
+            continue;
+        }
+        if (*p > 63 || p + *p >= e || n + *p + 2 > l) return -1;
+        if (n) d[n++] = '.';
+        for (i = 0; i < *p; i++) d[n++] = p[1 + i];
+        p += *p + 1;
+    }
+    if (p >= e) return -1;
+    d[n] = 0;
+    return used < 0 ? p + 1 - c : used;
+}
+static int res_ask(const char *ns, const unsigned char *q, int ql, unsigned char *a, int al, int tcp)
+{
+    struct sockaddr_in s4 = { 0 };
+    struct sockaddr_in6 s6 = { 0 };
+    struct sockaddr *sa = (void *)&s4;
+    socklen_t sl = sizeof s4;
+    struct pollfd p = { 0 };
+    int n = -1, got = 0;
+    if (inet_pton(AF_INET, ns, &s4.sin_addr) == 1) { s4.sin_len = sizeof s4; s4.sin_family = AF_INET; s4.sin_port = htons(53); }
+    else if (inet_pton(AF_INET6, ns, &s6.sin6_addr) == 1) { s6.sin6_len = sizeof s6; s6.sin6_family = AF_INET6; s6.sin6_port = htons(53); sa = (void *)&s6; sl = sizeof s6; }
+    else return -1;
+    if ((p.fd = socket(sa->sa_family, (tcp ? SOCK_STREAM : SOCK_DGRAM) | SOCK_CLOEXEC, 0)) < 0) return -1;
+    if (connect(p.fd, sa, sl) < 0) goto out;
+    p.events = POLLIN;
+    if (!tcp) {
+        if (write(p.fd, q, ql) != ql) goto out;
+        while (poll(&p, 1, 3000) > 0 && (n = read(p.fd, a, al)) >= 0) if (n >= 12 && a[0] == q[0] && a[1] == q[1]) break;
+        if (n < 12) n = -1;
+    } else {
+        unsigned char h[2] = { ql >> 8, ql };
+        int want;
+        if (write(p.fd, h, 2) != 2 || write(p.fd, q, ql) != ql) goto out;
+        while (got < 2 && poll(&p, 1, 3000) > 0) { int k = read(p.fd, h + got, 2 - got); if (k <= 0) goto out; got += k; }
+        if (got < 2) goto out;
+        want = h[0] << 8 | h[1];
+        if (want > al) want = al;
+        for (got = 0; got < want && poll(&p, 1, 3000) > 0; ) { int k = read(p.fd, a + got, want - got); if (k <= 0) break; got += k; }
+        n = got == want && got >= 12 ? got : -1;
+    }
+out:
+    close(p.fd);
+    return n;
+}
+static int res_ask_all(const unsigned char *q, int ql, unsigned char *a, int al)
+{
+    char l[256], ns[3][64];
+    int n = 0, i, t, r = -1;
+    FILE *f = fopen("/etc/resolv.conf", "r");
+    while (f && n < 3 && fgets(l, sizeof l, f)) if (sscanf(l, "nameserver %63s", ns[n]) == 1) n++;
+    if (f) fclose(f);
+    if (!n) strcpy(ns[n++], "127.0.0.1");
+    for (t = 0; t < 2; t++) for (i = 0; i < n; i++) if ((r = res_ask(ns[i], q, ql, a, al, 0)) > 0) {
+        if (a[2] & 2) { int k = res_ask(ns[i], q, ql, a, al, 1); if (k > 0) r = k; }     /* cut short: by TCP */
+        return r;
+    }
+    h_errno = 2;        /* TRY_AGAIN */
+    return -1;
+}
+int __res_nmkquery(void *st, int op, const char *d, int c, int t, const unsigned char *x, int xl, const unsigned char *nr, unsigned char *b, int bl)
+{
+    unsigned char *p = b + 12;
+    unsigned short id;
+    (void)st; (void)x; (void)xl; (void)nr;
+    if (bl < 12 + (int)strlen(d) + 6) return -1;
+    memset(b, 0, 12);
+    arc4random_buf(&id, 2);
+    b[0] = id >> 8; b[1] = id; b[2] = op << 3 | 1; b[5] = 1;
+    while (*d) {
+        size_t k = strcspn(d, ".");
+        if (!k || k > 63) return -1;
+        *p++ = k; memcpy(p, d, k); p += k; d += k;
+        if (*d == '.') d++;
+    }
+    *p++ = 0; *p++ = t >> 8; *p++ = t; *p++ = c >> 8; *p++ = c;
+    return p - b;
+}
+int __res_nsend(void *st, const unsigned char *q, int ql, unsigned char *a, int al) { (void)st; return res_ask_all(q, ql, a, al); }
+int __res_nquery(void *st, const char *d, int c, int t, unsigned char *a, int al)
+{
+    unsigned char q[512];
+    int ql = __res_nmkquery(st, 0, d, c, t, 0, 0, 0, q, sizeof q), n;
+    if (ql < 0) { h_errno = 3; return -1; }
+    if ((n = res_ask_all(q, ql, a, al)) < 0) return -1;
+    if (a[3] & 15 || !(a[6] | a[7])) { h_errno = (a[3] & 15) == 3 ? 1 : (a[3] & 15) == 2 ? 2 : a[3] & 15 ? 3 : 4; return -1; }
+    return n;
+}
+int __res_nsearch(void *st, const char *d, int c, int t, unsigned char *a, int al) { return __res_nquery(st, d, c, t, a, al); }
+int __res_query(const char *d, int c, int t, unsigned char *a, int al) { return __res_nquery(0, d, c, t, a, al); }
+int __res_search(const char *d, int c, int t, unsigned char *a, int al) { return __res_nquery(0, d, c, t, a, al); }
+int __res_send(const unsigned char *q, int ql, unsigned char *a, int al) { return res_ask_all(q, ql, a, al); }
+void __res_ndestroy(void *st) { (void)st; }
+void __res_setservers(void *st, const void *s, int n) { (void)st; (void)s; (void)n; }
+ALIAS(res_query, __res_query); ALIAS(res_nsearch, __res_nsearch); ALIAS(dn_expand, __dn_expand); ALIAS(res_nquery, __res_nquery);
+
+/* ---- /etc/services, and the reentrant forms ---- */
+
+static int serv_find(const char *n, int port, const char *pr, struct servent *r, char *b, size_t bl, struct servent **out)
+{
+    static char *none[1];
+    char l[256];
+    FILE *f = fopen("/etc/services", "r");
+    *out = 0;
+    while (f && fgets(l, sizeof l, f)) {
+        char nm[64], pp[16], *a, *sv;
+        int p, hit;
+        l[strcspn(l, "#\n")] = 0;
+        if (sscanf(l, "%63s %d/%15s", nm, &p, pp) != 3 || (pr && strcmp(pr, pp))) continue;
+        hit = n ? !strcmp(n, nm) : htons(p) == port;
+        if (!hit && n) for (strtok_r(l, " \t", &sv), strtok_r(0, " \t", &sv); (a = strtok_r(0, " \t", &sv)); ) hit |= !strcmp(a, n);
+        if (!hit) continue;
+        fclose(f);
+        if (strlen(nm) + strlen(pp) + 2 > bl) return ERANGE;
+        r->s_name = strcpy(b, nm); r->s_proto = strcpy(b + strlen(nm) + 1, pp); r->s_aliases = none; r->s_port = htons(p);
+        *out = r;
+        return 0;
+    }
+    if (f) fclose(f);
+    return 0;
+}
+int getservbyname_r(const char *n, const char *p, struct servent *r, char *b, size_t l, struct servent **o) { return serv_find(n, 0, p, r, b, l, o); }
+int getservbyport_r(int n, const char *p, struct servent *r, char *b, size_t l, struct servent **o) { return serv_find(0, n, p, r, b, l, o); }
+struct servent *getservbyport(int n, const char *p) { static struct servent s, *o; static char b[96]; return serv_find(0, n, p, &s, b, sizeof b, &o) ? 0 : o; }
+struct servent *fb_getservbyname(const char *n, const char *p) __asm__("getservbyname");
+struct servent *fb_getservbyname(const char *n, const char *p) { static struct servent s, *o; static char b[96]; return serv_find(n, 0, p, &s, b, sizeof b, &o) ? 0 : o; }
+int getprotobyname_r(const char *n, struct protoent_ *r, char *b, size_t l, struct protoent_ **o) { struct protoent_ *p = getprotobyname(n); (void)b; (void)l; if (p) *r = *p; *o = p ? r : 0; return 0; }
+int getprotobynumber_r(int n, struct protoent_ *r, char *b, size_t l, struct protoent_ **o) { struct protoent_ *p = getprotobynumber(n); (void)b; (void)l; if (p) *r = *p; *o = p ? r : 0; return 0; }
+int gethostbyname_r(const char *n, struct hostent *r, char *b, size_t l, struct hostent **o, int *e)
+{
+    struct hostent *h = gethostbyname(n);
+    (void)b; (void)l;
+    if (h) *r = *h; else *e = h_errno;
+    *o = h ? r : 0;
+    return h ? 0 : ENOENT;
+}
+int gethostbyaddr_r(const void *a, unsigned al, int t, struct hostent *r, char *b, size_t l, struct hostent **o, int *e) { (void)a; (void)al; (void)t; (void)r; (void)b; (void)l; *o = 0; *e = 1; return ENOENT; }

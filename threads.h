@@ -14,9 +14,10 @@ struct thr {
     int err, cancel;
     void *result, *(*fn)(void *), *arg;
     void *map;
-    size_t mapsz;
+    size_t mapsz, stacksz;
     void *tsd[128];
     void **cleanup;             /* routine, arg, next */
+    struct thr *next, *prev;    /* the living, but for the main one */
 };
 #define THR(tp) ((struct thr *)((char *)(tp) + 0x200))
 static inline uintptr_t cur_tp(void) { uintptr_t t; __asm__ volatile("mov %%fs:0,%0" : "=r"(t)); return t; }
@@ -168,6 +169,24 @@ static __attribute__((noreturn)) void exit_unmap(void *map, size_t sz)
 #define thr_gone(t) for (;;) sys1(60, 0)
 #endif
 
+static struct thr *thrs;
+static void thr_unlist(struct thr *t)
+{
+    C_LOCK(c_thr_lock);
+    if (t->next) t->next->prev = t->prev;
+    if (t->prev) t->prev->next = t->next; else thrs = t->next;
+    C_UNLOCK(c_thr_lock);
+}
+/* what dlopen brought has TLS: its image in every thread. the room was never used, so the rest of it is zeros */
+static void thr_tls_new(struct obj *o)
+{
+    struct thr *t;
+    C_LOCK(c_thr_lock);
+    memcpy((char *)tp_addr - o->tlsoff, o->tlsimg, o->tlsfsz);
+    for (t = thrs; t; t = t->next) memcpy((char *)t - 0x200 - o->tlsoff, o->tlsimg, o->tlsfsz);
+    C_UNLOCK(c_thr_lock);
+}
+
 static __attribute__((noreturn)) void thread_end(void *r)
 {
     struct thr *t = THR(cur_tp());
@@ -176,6 +195,7 @@ static __attribute__((noreturn)) void thread_end(void *r)
     while (t->cleanup) { void **c = t->cleanup; t->cleanup = c[2]; ((void (*)(void *))c[0])(c[1]); }
     tsd_run(t);
     if (cur_tp() == tp_addr) thr_gone(t);   /* main thread waits for the rest */
+    thr_unlist(t);
     if (!__atomic_compare_exchange_n(&t->state, &was, 2, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
 #ifndef __FreeBSD__
         sys1(218, 0);                   /* set_tid_address(NULL): nothing to clear in memory about to go */
@@ -200,7 +220,7 @@ int pthread_create(unsigned long *out, const void *attr, void *(*fn)(void *), vo
     const tattr *a = attr;
 #endif
     size_t ss = a && a->stacksize ? (a->stacksize + 4095) & ~4095UL : 8 << 20, guard = 4096;
-    size_t tlsz = (tls_total + tls_maxalign + 15) & ~15UL, sz = (guard + ss + tlsz + TCB_SIZE + 4095) & ~4095UL;
+    size_t tlsz = (tls_cap + tls_maxalign + 15) & ~15UL, sz = (guard + ss + tlsz + TCB_SIZE + 4095) & ~4095UL;
 #ifdef __FreeBSD__
     char *m = mmap(0, sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | 0x400 /* MAP_STACK */, -1, 0);
     struct { void (*fn)(void *); void *arg; char *stack; size_t stacksz; char *tls; size_t tlssz; volatile long *ctid, *ptid; int flags; void *rtp, *spare[3]; } tp_;
@@ -213,14 +233,18 @@ int pthread_create(unsigned long *out, const void *attr, void *(*fn)(void *), vo
     long r;
     if (m == MAP_FAILED) return EAGAIN;
     mprotect(m, guard, PROT_NONE);
-    tp = ((uintptr_t)m + guard + ss + tls_total + tls_maxalign - 1) & ~(tls_maxalign - 1);
-    for (o = objs; o; o = o->next) if (o->tlssz) memcpy((char *)tp - o->tlsoff, o->tlsimg, o->tlsfsz);
+    tp = ((uintptr_t)m + guard + ss + tls_cap + tls_maxalign - 1) & ~(tls_maxalign - 1);
+    C_LOCK(c_thr_lock);         /* a dlopen gives its TLS to who is on the list, the rest is copied here */
+    for (o = objs; o; o = o->next) if (o->tlssz && o->tlsoff) memcpy((char *)tp - o->tlsoff, o->tlsimg, o->tlsfsz);
     tcb = (uintptr_t *)tp;
     tcb[0] = tp; tcb[2] = tp;
     tcb[5] = ((uintptr_t *)tp_addr)[5]; tcb[6] = ((uintptr_t *)tp_addr)[6];     /* the same stack guard and pointer guard */
     t = THR(tp);
-    t->fn = fn; t->arg = arg; t->map = m; t->mapsz = sz;
+    t->fn = fn; t->arg = arg; t->map = m; t->mapsz = sz; t->stacksz = ss;
     t->state = a && a->detach ? 1 : 0;
+    if ((t->next = thrs)) thrs->prev = t;
+    thrs = t;
+    C_UNLOCK(c_thr_lock);
     c_threaded = 1;
     __libc_single_threaded = 0;
 #ifdef __FreeBSD__
@@ -232,7 +256,7 @@ int pthread_create(unsigned long *out, const void *attr, void *(*fn)(void *), vo
     r = c_clone(thread_start, m + guard + ss, 0x3d0f00 /* VM FS FILES SIGHAND THREAD SYSVSEM SETTLS PARENT_SETTID CHILD_CLEARTID */,
                 (void *)tp, &t->tid, (void *)tp, &t->tid);
 #endif
-    if (r < 0) { munmap(m, sz); return -r; }
+    if (r < 0) { thr_unlist(t); munmap(m, sz); return -r; }
     *out = tp;
     return 0;
 }
@@ -327,7 +351,7 @@ typedef struct { volatile int lock; int count; int owner; int pad; int kind; } m
 /* freebsd: 1 errorcheck (default), 2 recursive, 3 normal; ours 0 normal, 1 recursive, 2 errorcheck */
 static mtx *mtx_of_(void *p) { return obj_of_(p, sizeof(mtx)); }
 #define MX(m) mtx_of_(m)
-int pthread_mutexattr_settype(int *a, int t) { if (t < 1 || t > 3) return EINVAL; *a = (*a & ~3) | (t == 3 ? 0 : t == 2 ? 1 : 2); return 0; }
+int pthread_mutexattr_settype(int *a, int t) { if (t < 1 || t > 4) return EINVAL; *a = (*a & ~3) | (t >= 3 ? 0 : t == 2 ? 1 : 2); return 0; }
 int pthread_mutexattr_gettype(const int *a, int *t) { *t = (*a & 3) == 0 ? 3 : (*a & 3) == 1 ? 2 : 1; return 0; }
 #else
 #define MX(m) ((mtx *)(m))

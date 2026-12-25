@@ -266,7 +266,16 @@ int lchmod(const char *p, mode_t m) { return fail(sys4(SYS_fchmodat, -100, p, m,
 int lutimes(const char *p, const struct timeval *t) { return fail(sys2(276, p, t)); }
 int futimes(int fd, const struct timeval *t) { return fail(sys2(206, fd, t)); }
 int futimesat(int d, const char *p, const struct timeval *t) { return fail(sys3(494, d, p, t)); }
-int __xuname(int n, void *b) { (void)n; return uname(b); }
+int __xuname(int n, void *b)
+{
+    struct utsname u;
+    const char *const f[] = { u.sysname, u.nodename, u.release, u.version, u.machine };
+    int i;
+    if (c_uname(&u) < 0) return -1;
+    for (i = 0; i < 5; i++) strlcpy((char *)b + i * n, f[i], n);
+    return 0;
+}
+int uname(void *b) { return __xuname(32, b); }
 int getfsstat(struct statfs *b, long sz, int mode) { return fail(sys3(557, b, sz, mode)); }
 int getmntinfo(struct statfs **out, int mode)
 {
