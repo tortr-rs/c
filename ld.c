@@ -913,6 +913,7 @@ __attribute__((used)) struct start _dl_start_c(long *sp)
     relocate(&self_obj, 1);           /* again, now that the program's copies of stdout, optind and the rest exist */
     for (o = objs; o; o = o->next) if (!o->self) relocate(o, 2);
     for (o = objs; o; o = o->next) if (!o->self) relocate(o, 3);
+    for (o = objs; o; o = o->next) if (o->tlssz) memcpy((char *)tp_addr - o->tlsoff, o->tlsimg, o->tlsfsz);    /* the pointers in it are right now */
     environ = envp;
     for (o = objs; o; o = o->next) if (o->relro && !o->main) mprotect((void *)(o->relro & ~4095UL), ((o->relro + o->relrosz + 4095) & ~4095UL) - (o->relro & ~4095UL), PROT_READ);
 
