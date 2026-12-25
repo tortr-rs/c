@@ -488,3 +488,150 @@ int getnameinfo(const struct sockaddr *sa, socklen_t l, char *host, size_t hl, c
     }
     return 0;
 }
+
+/* ---- MAC labels: this libc has none, and says so ---- */
+
+#define MACNO(n) int n() { errno = ENOSYS; return -1; }
+MACNO(mac_prepare) MACNO(mac_prepare_type) MACNO(mac_prepare_ifnet_label) MACNO(mac_prepare_process_label) MACNO(mac_prepare_packet_label)
+MACNO(mac_get_pid) MACNO(mac_get_proc) MACNO(mac_get_peer) MACNO(mac_execve)
+
+/* ---- wordexp: tilde, $NAME and ${NAME}, quotes and globs. a command to run is refused, WRDE_CMDSUB ---- */
+
+struct wexp { size_t wordc; char **wordv; size_t offs; char *strings; size_t nbytes; };
+static int wx_add(struct wexp *w, char *s)
+{
+    char **v = realloc(w->wordv, (w->offs + w->wordc + 2) * sizeof *v);
+    size_t i;
+    if (!v) return 4;
+    if (!w->wordv) for (i = 0; i < w->offs; i++) v[i] = 0;
+    w->wordv = v;
+    v[w->offs + w->wordc++] = s;
+    v[w->offs + w->wordc] = 0;
+    return 0;
+}
+void wordfree(struct wexp *w)
+{
+    size_t i;
+    for (i = 0; w->wordv && i < w->wordc; i++) free(w->wordv[w->offs + i]);
+    free(w->wordv); w->wordv = 0; w->wordc = 0;
+}
+int wordexp(const char *p, struct wexp *w, int fl)
+{
+    size_t cap = strlen(p) * 2 + 256, n = 0;
+    char *b = malloc(cap), *g = malloc(cap);        /* the word, and it as a pattern: what was quoted is escaped */
+    size_t gn = 0;
+    int in = 0, q = 0, magic = 0, err = 0, start = 1;
+    if (fl & 8) wordfree(w);
+    if (!(fl & 1)) { w->wordc = 0; w->wordv = 0; if (!(fl & 2)) w->offs = 0; w->strings = 0; w->nbytes = 0; }
+    if (!b || !g) { free(b); free(g); return 4; }
+#define WPUT(c, lit) do { char c_ = (c); \
+        if (gn + 4 > cap) { cap *= 2; b = realloc(b, cap); g = realloc(g, cap); if (!b || !g) return 4; } \
+        if ((lit) && strchr("*?[]\\{}~", c_)) g[gn++] = '\\'; \
+        b[n++] = c_; g[gn++] = c_; in = 1; } while (0)
+    for (;; p++) {
+        if (!*p || (!q && strchr(" \t\n", *p))) {
+            if (in) {
+                b[n] = g[gn] = 0;
+                if (magic) {
+                    glob_t gl = { 0 };
+                    size_t i;
+                    if (!c_glob(g, 0, 0, &gl) && gl.gl_pathc) for (i = 0; i < gl.gl_pathc && !err; i++) err = wx_add(w, strdup(gl.gl_pathv[i]));
+                    else err = wx_add(w, strdup(b));
+                    c_globfree(&gl);
+                } else err = wx_add(w, strdup(b));
+                if (err) break;
+            }
+            n = gn = 0; in = magic = 0; start = 1;
+            if (!*p) { if (q) err = 6; break; }
+            continue;
+        }
+        if (start && !q && *p == '~') {
+            size_t l = strcspn(p + 1, "/ \t\n\"'$\\");
+            const char *h = 0;
+            if (!l) h = getenv("HOME");
+            else { char u[64]; struct passwd *pw; snprintf(u, sizeof u, "%.*s", (int)l, p + 1); if ((pw = getpwnam(u))) h = pw->pw_dir; }
+            start = 0;
+            if (h) { while (*h) WPUT(*h++, 1); p += l; continue; }
+        }
+        start = 0;
+        if (q != '\'' && *p == '\\' && p[1]) {
+            p++;
+            if (q == '"' && !strchr("$`\"\\\n", *p)) WPUT('\\', 1);
+            if (*p != '\n') WPUT(*p, 1);
+        } else if (!q && (*p == '\'' || *p == '"')) { q = *p; in = 1; }
+        else if (q && *p == q) q = 0;
+        else if (q != '\'' && (*p == '`' || (*p == '$' && p[1] == '('))) { err = 3; break; }
+        else if (q != '\'' && *p == '$' && (p[1] == '{' || isalpha((unsigned char)p[1]) || p[1] == '_')) {
+            char nm[128];
+            const char *s = p + 1 + (p[1] == '{'), *e = s, *v;
+            while (isalnum((unsigned char)*e) || *e == '_') e++;
+            if (p[1] == '{' && *e != '}') { err = 6; break; }
+            snprintf(nm, sizeof nm, "%.*s", (int)(e - s), s);
+            if (!(v = getenv(nm)) && fl & 0x20) { err = 2; break; }
+            for (; v && *v; v++) {
+                if (!q && strchr(" \t\n", *v)) { if (in) { b[n] = 0; if ((err = wx_add(w, strdup(b)))) break; } n = gn = 0; in = 0; continue; }
+                WPUT(*v, q);
+            }
+            if (err) break;
+            p = p[1] == '{' ? e : e - 1;
+        } else if (!q && strchr("|&;<>(){}", *p)) { err = 1; break; }
+        else { if (!q && strchr("*?[", *p)) magic = 1; WPUT(*p, q); }
+    }
+#undef WPUT
+    free(b); free(g);
+    if (!err && !w->wordv) { w->wordv = calloc(w->offs + 1, sizeof(char *)); if (!w->wordv) err = 4; }
+    return err;
+}
+
+/* ---- the odd ones ---- */
+
+const char *const sys_siglist[33] = { "Signal 0", "Hangup", "Interrupt", "Quit", "Illegal instruction", "Trace/BPT trap", "Abort trap", "EMT trap",
+    "Floating point exception", "Killed", "Bus error", "Segmentation fault", "Bad system call", "Broken pipe", "Alarm clock", "Terminated",
+    "Urgent I/O condition", "Suspended (signal)", "Suspended", "Continued", "Child exited", "Stopped (tty input)", "Stopped (tty output)",
+    "I/O possible", "Cputime limit exceeded", "Filesize limit exceeded", "Virtual timer expired", "Profiling timer expired",
+    "Window size changes", "Information request", "User defined signal 1", "User defined signal 2", "Unknown signal" };
+void *getdiskbyname(const char *n) { (void)n; return 0; }
+void *dbopen(const char *f, int fl, int m, int t, const void *i) { (void)f; (void)fl; (void)m; (void)t; (void)i; errno = EOPNOTSUPP; return 0; }
+void *dbm_open(const char *f, int fl, int m) { (void)f; (void)fl; (void)m; errno = EOPNOTSUPP; return 0; }
+char *fdevname_r(int fd, char *b, int n) { struct { int len; void *buf; } a = { n, b }; return ioctl(fd, 0x80106678, &a) < 0 ? 0 : b; }     /* FIODGNAME */
+int getpwent_r(struct passwd *pw, char *b, size_t n, struct passwd **r)
+{
+    struct passwd *p = getpwent();
+    *r = 0;
+    return p ? copy_pw(p, pw, b, n, r) : 0;
+}
+void herror(const char *s) { static const char *const e[] = { "Resolver Error 0 (no error)", "Unknown host", "Host name lookup failure", "Unknown server error", "No address associated with name" }; fprintf(stderr, "%s%s%s\n", s && *s ? s : "", s && *s ? ": " : "", e[h_errno >= 0 && h_errno < 5 ? h_errno : 0]); }
+const char *__hstrerror(int e) { static const char *const m[] = { "Resolver Error 0 (no error)", "Unknown host", "Host name lookup failure", "Unknown server error", "No address associated with name" }; return m[e >= 0 && e < 5 ? e : 0]; }
+unsigned __inet_makeaddr_(unsigned n, unsigned h) { return htonl((n < 128 ? n << 24 : n < 65536 ? n << 16 : n < 1 << 24 ? n << 8 : n) | h); }
+int __b64_ntop(const unsigned char *s, size_t n, char *d, size_t dl)
+{
+    static const char t[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    size_t o = 0;
+    for (; n; ) {
+        unsigned v = s[0] << 16 | (n > 1 ? s[1] << 8 : 0) | (n > 2 ? s[2] : 0);
+        if (o + 5 > dl) return -1;
+        d[o++] = t[v >> 18]; d[o++] = t[v >> 12 & 63]; d[o++] = n > 1 ? t[v >> 6 & 63] : '='; d[o++] = n > 2 ? t[v & 63] : '=';
+        s += n < 3 ? n : 3; n -= n < 3 ? n : 3;
+    }
+    if (o >= dl) return -1;
+    d[o] = 0;
+    return o;
+}
+int __b64_pton(const char *s, unsigned char *d, size_t dl)
+{
+    static const char t[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    unsigned v = 0;
+    int k = 0, pad = 0;
+    size_t o = 0;
+    for (; *s; s++) {
+        const char *p;
+        if (strchr(" \t\r\n", *s)) continue;
+        if (*s == '=') { pad++; continue; }
+        if (pad || !(p = strchr(t, *s))) return -1;
+        v = v << 6 | (unsigned)(p - t);
+        if (++k % 4 == 1) continue;
+        if (d) { if (o >= dl) return -1; d[o] = v >> (k % 4 == 2 ? 4 : k % 4 == 3 ? 2 : 0); }
+        o++;
+    }
+    return (k + pad) % 4 || pad > 2 ? -1 : (int)o;
+}
