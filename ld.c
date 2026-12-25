@@ -347,24 +347,45 @@ static Sym *lookup(const char *name, struct obj *skip, struct obj **def)
     return weak;
 }
 
-/* a function no library had: it says so when it is called, the program runs until then */
+/* a function no library had when it was asked for: looked up again when it is called, since a module may come after
+ * who uses it (the X server's do), and named if it is still nowhere */
 static int dl_debug;
-static const char *missing_name[256];
+#define MISSING 1024
+static const char *missing_name[MISSING];
+static uintptr_t missing_got[MISSING];
 static int nmissing;
 static unsigned char *missing_stubs;
-static void missing_called(int i) { die_("called a function this libc does not have: ", i >= 0 && i < nmissing ? missing_name[i] : "?"); }
-/* a stub per symbol, so a missing one gets named */
+static uintptr_t obj_fn(struct obj *def, Sym *s);
+__attribute__((used)) static uintptr_t missing_find(int i)
+{
+    struct obj *def;
+    Sym *s;
+    if (missing_got[i]) return missing_got[i];
+    if (!(s = lookup(missing_name[i], 0, &def))) die_("called a function this libc does not have: ", missing_name[i]);
+    return missing_got[i] = obj_fn(def, s);
+}
+/* its number is on the stack, over the caller's address; every register an argument can be in is kept */
+void missing_go(void);
+__asm__(".text\n.hidden missing_go\nmissing_go:\n"
+    " push %rax\n push %rdi\n push %rsi\n push %rdx\n push %rcx\n push %r8\n push %r9\n push %r10\n sub $128,%rsp\n"
+    " movups %xmm0,(%rsp)\n movups %xmm1,16(%rsp)\n movups %xmm2,32(%rsp)\n movups %xmm3,48(%rsp)\n"
+    " movups %xmm4,64(%rsp)\n movups %xmm5,80(%rsp)\n movups %xmm6,96(%rsp)\n movups %xmm7,112(%rsp)\n"
+    " mov 192(%rsp),%edi\n call missing_find\n mov %rax,%r11\n"
+    " movups (%rsp),%xmm0\n movups 16(%rsp),%xmm1\n movups 32(%rsp),%xmm2\n movups 48(%rsp),%xmm3\n"
+    " movups 64(%rsp),%xmm4\n movups 80(%rsp),%xmm5\n movups 96(%rsp),%xmm6\n movups 112(%rsp),%xmm7\n add $128,%rsp\n"
+    " pop %r10\n pop %r9\n pop %r8\n pop %rcx\n pop %rdx\n pop %rsi\n pop %rdi\n pop %rax\n add $8,%rsp\n jmp *%r11\n");
 static uintptr_t missing_stub(const char *name)
 {
     unsigned char *s;
-    uintptr_t f = (uintptr_t)missing_called;
-    if (nmissing >= 256) return f;
-    if (!missing_stubs && (missing_stubs = mmap(0, 256 * 32, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0)) == MAP_FAILED) { missing_stubs = 0; return f; }
-    if (!missing_stubs) return f;
+    uintptr_t f = (uintptr_t)missing_go;
+    int i;
+    for (i = 0; i < nmissing; i++) if (!strcmp(missing_name[i], name)) return (uintptr_t)(missing_stubs + i * 32);
+    if (nmissing >= MISSING) die_("too many functions are missing: ", name);
+    if (!missing_stubs && (missing_stubs = mmap(0, MISSING * 32, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0)) == MAP_FAILED) die_("no memory", 0);
     s = missing_stubs + nmissing * 32;
-    s[0] = 0xbf; memcpy(s + 1, &nmissing, 4);
-    s[5] = 0x48; s[6] = 0xb8; memcpy(s + 7, &f, 8);
-    s[15] = 0xff; s[16] = 0xe0;
+    s[0] = 0x68; memcpy(s + 1, &nmissing, 4);                       /* push $n */
+    s[5] = 0x49; s[6] = 0xbb; memcpy(s + 7, &f, 8);                 /* mov $missing_go,%r11 */
+    s[15] = 0x41; s[16] = 0xff; s[17] = 0xe3;                       /* jmp *%r11 */
     missing_name[nmissing++] = name;
     return (uintptr_t)s;
 }
@@ -979,6 +1000,13 @@ void *fdlopen(int fd, int flags)
 }
 #endif
 
+static uintptr_t obj_fn(struct obj *def, Sym *s)
+{
+#ifdef __FreeBSD__
+    if (ELF_ST_TYPE(s->st_info) == 10) return ifunc(def->base + s->st_value);
+#endif
+    return def->base + s->st_value;
+}
 /* the object an address is in: the one with the highest base under it */
 static struct obj *obj_at(uintptr_t a)
 {
