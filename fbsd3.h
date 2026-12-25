@@ -419,3 +419,72 @@ int gethostbyaddr_r(const void *a, unsigned al, int t, struct hostent *r, char *
 
 int mount(const char *type, const char *dir, int fl, void *data) { return fail(sys4(21, type, dir, fl, data)); }
 CTX(sendfile, 393)      /* seven arguments: the last is where the call left it, on the stack */
+
+/* ---- more names ---- */
+
+int check_utility_compat(const char *u) { (void)u; return 0; }
+wchar_t *wcsncat(wchar_t *d, const wchar_t *s, size_t n) { size_t l = wcslen(d), k = wcsnlen(s, n); memcpy(d + l, s, k * sizeof *d); d[l + k] = 0; return d; }
+wchar_t *wcspbrk(const wchar_t *s, const wchar_t *a) { for (; *s; s++) if (wcschr(a, *s)) return (wchar_t *)s; return 0; }
+/* vis with characters of the caller's to encode as well */
+static char *svis_(char *d, int c, int fl, int nx, const char *x)
+{
+    if (c && strchr(x, c)) { *d++ = '\\'; { *d++ = '0' + (c >> 6 & 3); *d++ = '0' + (c >> 3 & 7); *d++ = '0' + (c & 7); } *d = 0; return d; }
+    return vis_(d, c, fl, nx);
+}
+char *svis(char *d, int c, int fl, int nx, const char *x) { return svis_(d, c & 255, fl, nx, x); }
+int strsvisx(char *d, const char *s, size_t n, int fl, const char *x) { char *p = d; *d = 0; while (n--) { p = svis_(p, *s & 255, fl, n ? s[1] : 0, x); s++; } *p = 0; return p - d; }
+int strsvis(char *d, const char *s, int fl, const char *x) { return strsvisx(d, s, strlen(s), fl, x); }
+int strsnvisx(char *d, size_t dl, const char *s, size_t n, int fl, const char *x)
+{
+    char *t = malloc(n * 4 + 1);
+    int l;
+    if (!t) return -1;
+    l = strsvisx(t, s, n, fl, x);
+    if ((size_t)l >= dl) { free(t); errno = ENOSPC; return -1; }
+    memcpy(d, t, l + 1);
+    free(t);
+    return l;
+}
+int strsnvis(char *d, size_t dl, const char *s, int fl, const char *x) { return strsnvisx(d, dl, s, strlen(s), fl, x); }
+int strsenvisx(char *d, size_t dl, const char *s, size_t n, int fl, const char *x, int *err) { (void)err; return strsnvisx(d, dl, s, n, fl, x); }
+int strenvisx(char *d, size_t dl, const char *s, size_t n, int fl, int *err) { (void)err; return strsnvisx(d, dl, s, n, fl, ""); }
+
+/* NI_: NUMERICHOST 2, NAMEREQD 4, NUMERICSERV 8, DGRAM 0x10. there is no lookup by address: a number is the name */
+int getnameinfo(const struct sockaddr *sa, socklen_t l, char *host, size_t hl, char *serv, size_t sl, int fl)
+{
+    char b[128];
+    (void)l;
+    if (sa->sa_family == 18) {          /* a link: its name, or its address */
+        const struct sdl_ *d = (const void *)sa;
+        if (host && hl) {
+            if (d->nlen) snprintf(host, hl, "%.*s", d->nlen, d->data);
+            else if (!d->alen) snprintf(host, hl, "link#%d", d->index);
+            else { int i, n = 0; for (i = 0; i < d->alen && n + 4 < (int)sizeof b; i++) n += sprintf(b + n, i ? ":%02x" : "%02x", (unsigned char)d->data[i]); strlcpy(host, b, hl); }
+        }
+        if (serv && sl) *serv = 0;
+        return 0;
+    }
+    if (sa->sa_family == AF_UNIX) { if (host && hl) strlcpy(host, "localhost", hl); if (serv && sl) strlcpy(serv, sa->sa_data, sl); return 0; }
+    if (sa->sa_family != AF_INET && sa->sa_family != AF_INET6) return 5;     /* EAI_FAMILY */
+    if (host && hl) {
+        const struct sockaddr_in6 *s6 = (const void *)sa;
+        if (fl & 4) return 8;           /* EAI_NONAME */
+        if (sa->sa_family == AF_INET) inet_ntop(AF_INET, &((const struct sockaddr_in *)sa)->sin_addr, b, sizeof b);
+        else {
+            struct in6_addr a = s6->sin6_addr;
+            unsigned char *x = (void *)&a;
+            unsigned sc = s6->sin6_scope_id;
+            char nm[32];
+            if (x[0] == 0xfe && (x[1] & 0xc0) == 0x80) { if (!sc) sc = x[2] << 8 | x[3]; x[2] = x[3] = 0; }      /* the kernel keeps it inside */
+            inet_ntop(AF_INET6, &a, b, sizeof b);
+            if (sc) { if (if_indextoname(sc, nm)) snprintf(b + strlen(b), 40, "%%%s", nm); else snprintf(b + strlen(b), 40, "%%%u", sc); }
+        }
+        if (strlcpy(host, b, hl) >= hl) return 14;      /* EAI_OVERFLOW */
+    }
+    if (serv && sl) {
+        int port = ((const struct sockaddr_in *)sa)->sin_port;
+        struct servent *s = fl & 8 ? 0 : getservbyport(port, fl & 0x10 ? "udp" : "tcp");
+        if (s) strlcpy(serv, s->s_name, sl); else snprintf(serv, sl, "%d", ntohs(port));
+    }
+    return 0;
+}

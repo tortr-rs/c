@@ -102,6 +102,7 @@ static void memst_sync(struct FILE *), memst_close(struct FILE *);
 #define ilogb c_ilogb
 #define tcflush c_tcflush
 #define tcflow c_tcflow
+#define getnameinfo c_getnameinfo
 #define getservbyname c_getservbyname      /* c.h knows no /etc/services */
 #define mount c_mount                      /* and has linux's arguments for these two */
 #define sendfile c_sendfile
@@ -114,6 +115,7 @@ static void memst_sync(struct FILE *), memst_close(struct FILE *);
 #ifdef __FreeBSD__
 #undef uname
 #undef getservbyname
+#undef getnameinfo
 #undef glob
 #undef globfree
 #undef fnmatch

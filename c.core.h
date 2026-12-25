@@ -1825,7 +1825,7 @@ static int format(struct out *o, const char *fmt, va_list ap)
         for (;; fmt++) {
             if (*fmt == 'h') size = size == -1 ? -2 : -1;
             else if (*fmt == 'l') size++;
-            else if (*fmt == 'j') size = 2;
+            else if (*fmt == 'j' || *fmt == 'q') size = 2;
             else if (*fmt == 'z' || *fmt == 't') size = sizeof(size_t) == 8 ? 2 : 0;
             else if (*fmt == 'L') size = 3;
             else break;
@@ -1862,7 +1862,18 @@ static int format(struct out *o, const char *fmt, va_list ap)
             out_field(o, pre, p, strlen(p), width, left, zero);
             continue;
         }
-        case 'c': b[0] = va_arg(ap, int); len = 1; break;
+        case 'C': size = 1;     /* fallthrough */
+        case 'c':
+            if (size == 1) {        /* %lc: UTF-8 */
+                unsigned c = va_arg(ap, int);
+                int j;
+                len = c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+                for (j = len - 1; j > 0; j--, c >>= 6) b[j] = 0x80 | (c & 63);
+                b[0] = len == 1 ? c : (0xf00 >> len) | c;
+                break;
+            }
+            b[0] = va_arg(ap, int); len = 1; break;
+        case 'S': size = 1;     /* fallthrough */
         case 's':
             if (size == 1) {        /* %ls: UTF-8 a character at a time, the precision counts bytes */
                 const int *w = va_arg(ap, const int *);

@@ -245,7 +245,11 @@ int utimes(const char *path, const struct timeval tv[2])
     t[1].tv_sec = tv[1].tv_sec; t[1].tv_nsec = tv[1].tv_usec * 1000;
     return utimensat(AT_FDCWD, path, t, 0);
 }
+#ifdef __FreeBSD__
+int futimens(int fd, const struct timespec t[2]) { return fail(sys2(546, fd, t)); }
+#else
 int futimens(int fd, const struct timespec t[2]) { return fail(sys6(SYS_utimensat, fd, 0, (long)t, 0, 0, 0)); }
+#endif
 struct utimbuf { time_t actime, modtime; };
 int utime(const char *path, const struct utimbuf *u)
 {

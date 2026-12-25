@@ -421,7 +421,7 @@ static void fts_info_(fts_ *t, ftsent_ *p, int follow)
     r = follow ? stat(p->accpath, &p->st) : lstat(p->accpath, &p->st);
     if (r < 0 && follow && lstat(p->accpath, &p->st) == 0) { p->info = 13; errno = 0; goto ids; }
     if (r < 0) { p->info = 10; p->err = errno; memset(&p->st, 0, sizeof p->st); return; }
-    if (S_ISDIR(p->st.st_mode)) p->info = !strcmp(p->name, ".") || !strcmp(p->name, "..") ? 5 : 1;
+    if (S_ISDIR(p->st.st_mode)) p->info = p->level > 0 && (!strcmp(p->name, ".") || !strcmp(p->name, "..")) ? 5 : 1;
     else if (S_ISLNK(p->st.st_mode)) p->info = 12;
     else if (S_ISREG(p->st.st_mode)) p->info = 8;
     else p->info = 3;
@@ -499,7 +499,7 @@ static int fts_down_(fts_ *t, ftsent_ *p)
     if (t->options & 0x40 && p->level > 0 && p->dev != t->roots->dev) return 0;
     return 1;
 }
-ftsent_ *fts_read(fts_ *t)
+static ftsent_ *fts_next_(fts_ *t)
 {
     ftsent_ *p = t->cur;
     if (!p) { if (!(p = t->roots)) return 0; t->cur = p; goto pre; }
@@ -525,6 +525,8 @@ pre:
     p->instr = 3;
     return p;
 }
+/* no more is not an error, whatever a call on the way left in errno */
+ftsent_ *fts_read(fts_ *t) { ftsent_ *p = fts_next_(t); if (!p) errno = 0; return p; }
 int fts_set(fts_ *t, ftsent_ *p, int instr) { (void)t; if (instr < 0 || instr > 4) { errno = EINVAL; return -1; } p->instr = instr; return 0; }
 void fts_set_clientptr(fts_ *t, void *c) { t->clientptr = c; }
 void *fts_get_clientptr(fts_ *t) { return t->clientptr; }
@@ -878,8 +880,8 @@ long sysconf(int name)
     errno = EINVAL;
     return -1;
 }
-long pathconf(const char *p, int name) { return fail(sys2(191, p, name)); }
-long fpathconf(int fd, int name) { return fail(sys2(192, fd, name)); }
+long pathconf(const char *p, int name) { if (name == 59 || name == 64) return 0; return fail(sys2(191, p, name)); }
+long fpathconf(int fd, int name) { if (name == 59 || name == 64) return 0; return fail(sys2(192, fd, name)); }
 
 /* ---- for libc++: _l forms, wide stdio ---- */
 
