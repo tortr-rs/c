@@ -89,6 +89,8 @@ static void memst_sync(struct FILE *), memst_close(struct FILE *);
 #endif
 #ifdef __FreeBSD__
 #define getservbyname c_getservbyname      /* c.h knows no /etc/services */
+#define mount c_mount                      /* and has linux's arguments for these two */
+#define sendfile c_sendfile
 #define uname c_uname        /* the exported one is FreeBSD's first, of 32-byte names */
 #endif
 #define in6addr_any c_in6_any      /* c.h's are static, fbsd2.h exports the names */
@@ -98,6 +100,8 @@ static void memst_sync(struct FILE *), memst_close(struct FILE *);
 #ifdef __FreeBSD__
 #undef uname
 #undef getservbyname
+#undef mount
+#undef sendfile
 #endif
 #undef in6addr_loopback
 #undef dlopen
@@ -911,6 +915,8 @@ int __libc_start_main(int (*main)(int, char **, char **), int argc, char **argv,
 
 /* ---- dlopen and friends, on the same loader ---- */
 
+#undef RTLD_DEFAULT
+#undef RTLD_NEXT
 #define RTLD_NEXT ((void *)-1)
 #ifdef __FreeBSD__
 #define RTLD_DEFAULT ((void *)-2)

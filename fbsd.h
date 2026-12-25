@@ -814,17 +814,17 @@ void *acl_get_qualifier(void *e) { (void)e; errno = EOPNOTSUPP; return 0; }
 void *funopen(const void *c, void *r, void *w, void *s, void *cl) { (void)c; (void)r; (void)w; (void)s; (void)cl; errno = ENOSYS; return 0; }
 __asm__(".text\n.global _longjmp\n_longjmp:\n jmp longjmp\n");
 struct mmsghdr_ { struct msghdr h; ssize_t len; };
-int sendmmsg(int fd, struct mmsghdr_ *v, size_t n, int f)
+ssize_t sendmmsg(int fd, struct mmsghdr_ *v, size_t n, int f)
 {
     size_t i;
-    for (i = 0; i < n; i++) { ssize_t r = sendmsg(fd, &v[i].h, f); if (r < 0) return i ? (int)i : -1; v[i].len = r; }
+    for (i = 0; i < n; i++) { ssize_t r = sendmsg(fd, &v[i].h, f); if (r < 0) return i ? (ssize_t)i : -1; v[i].len = r; }
     return i;
 }
-int recvmmsg(int fd, struct mmsghdr_ *v, size_t n, int f, const struct timespec *t)
+ssize_t recvmmsg(int fd, struct mmsghdr_ *v, size_t n, int f, const struct timespec *t)
 {
     size_t i;
     (void)t;
-    for (i = 0; i < n; i++) { ssize_t r = recvmsg(fd, &v[i].h, i ? f | MSG_DONTWAIT : f); if (r < 0) return i ? (int)i : -1; v[i].len = r; }
+    for (i = 0; i < n; i++) { ssize_t r = recvmsg(fd, &v[i].h, i ? f | MSG_DONTWAIT : f); if (r < 0) return i ? (ssize_t)i : -1; v[i].len = r; }
     return i;
 }
 

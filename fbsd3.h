@@ -416,3 +416,6 @@ int gethostbyname_r(const char *n, struct hostent *r, char *b, size_t l, struct 
     return h ? 0 : ENOENT;
 }
 int gethostbyaddr_r(const void *a, unsigned al, int t, struct hostent *r, char *b, size_t l, struct hostent **o, int *e) { (void)a; (void)al; (void)t; (void)r; (void)b; (void)l; *o = 0; *e = 1; return ENOENT; }
+
+int mount(const char *type, const char *dir, int fl, void *data) { return fail(sys4(21, type, dir, fl, data)); }
+CTX(sendfile, 393)      /* seven arguments: the last is where the call left it, on the stack */

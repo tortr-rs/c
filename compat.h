@@ -587,11 +587,14 @@ int __register_atfork(void (*a)(void), void (*b)(void), void (*c)(void), void *d
 
 /* glibc's large-file names: on x86_64 they are the same functions */
 #define ALIAS(n, t) __typeof__(t) n __attribute__((alias(#t)))
+#ifndef __FreeBSD__
+ALIAS(sendfile64, sendfile);
+#endif
 ALIAS(open64, open); ALIAS(openat64, openat); ALIAS(lseek64, lseek); ALIAS(stat64, stat); ALIAS(lstat64, lstat);
 ALIAS(fstat64, fstat); ALIAS(fstatat64, fstatat); ALIAS(truncate64, truncate); ALIAS(ftruncate64, ftruncate);
 ALIAS(getrlimit64, getrlimit); ALIAS(setrlimit64, setrlimit); ALIAS(readdir64, readdir); ALIAS(statfs64, statfs);
 ALIAS(statvfs64, statvfs); ALIAS(fstatvfs64, fstatvfs); ALIAS(mkstemp64, mkstemp); ALIAS(pread64, pread);
-ALIAS(pwrite64, pwrite); ALIAS(sendfile64, sendfile); ALIAS(lockf64, lockf); ALIAS(posix_fadvise64, posix_fadvise);
+ALIAS(pwrite64, pwrite); ALIAS(lockf64, lockf); ALIAS(posix_fadvise64, posix_fadvise);
 ALIAS(posix_fallocate64, posix_fallocate); ALIAS(fopen64, fopen); ALIAS(freopen64, freopen); ALIAS(mmap64, mmap);
 ALIAS(__getdelim, getdelim); ALIAS(__mbrlen, mbrlen); ALIAS(__xpg_basename, basename); ALIAS(__sysconf, sysconf);
 int fcntl64(int fd, int cmd, ...) { va_list ap; long a; va_start(ap, cmd); a = va_arg(ap, long); va_end(ap); return fcntl(fd, cmd, a); }
