@@ -88,6 +88,20 @@ static void memst_sync(struct FILE *), memst_close(struct FILE *);
 #define C_FCLOSED(f) memst_close(f)
 #endif
 #ifdef __FreeBSD__
+#define glob c_glob
+#define globfree c_globfree
+#define fnmatch c_fnmatch
+#define ftw c_ftw
+#define nftw c_nftw
+#define clock c_clock
+#define times c_times
+#define sigaction ci_sigaction
+#define nl_langinfo c_nl_langinfo
+#define localeconv c_localeconv
+#define setlocale c_setlocale
+#define ilogb c_ilogb
+#define tcflush c_tcflush
+#define tcflow c_tcflow
 #define getservbyname c_getservbyname      /* c.h knows no /etc/services */
 #define mount c_mount                      /* and has linux's arguments for these two */
 #define sendfile c_sendfile
@@ -100,6 +114,23 @@ static void memst_sync(struct FILE *), memst_close(struct FILE *);
 #ifdef __FreeBSD__
 #undef uname
 #undef getservbyname
+#undef glob
+#undef globfree
+#undef fnmatch
+#undef ftw
+#undef nftw
+#undef clock
+#undef times
+#undef sigaction
+#undef nl_langinfo
+#undef localeconv
+#undef setlocale
+#undef ilogb
+#undef tcflush
+#undef tcflow
+#define FBSD4_PROTO
+#include "fbsd4.h"
+#undef FBSD4_PROTO
 #undef mount
 #undef sendfile
 #endif
@@ -968,6 +999,7 @@ static void *dl_open_(const char *name, int flags)
     for (need = tls_total, o = first; o; o = o->next) need += o->tlssz + o->tlsalign;
     if (need > tls_cap) { snprintf(dl_err, sizeof dl_err, "%s: no room left for its TLS", name); drop_after(last); return 0; }
     for (o = first; o; o = o->next) if (o->tlssz) { tls_place(o); thr_tls_new(o); }
+    if (dl_debug) for (o = first; o; o = o->next) fprintf(stderr, "\t%s => %s (%#lx)\n", strrchr(o->name, '/') ? strrchr(o->name, '/') + 1 : o->name, o->name, (unsigned long)o->base);
     for (o = first; o; o = o->next) relocate(o, 0);
     for (o = first; o; o = o->next) relocate(o, 1);
     for (o = first; o; o = o->next) relocate(o, 2);
@@ -1098,4 +1130,5 @@ unsigned long getauxval(unsigned long k) { return auxv_p ? aux(auxv_p, k) : 0; }
 #include "fbsd.h"
 #include "fbsd2.h"
 #include "fbsd3.h"
+#include "fbsd4.h"
 #endif
